@@ -209,15 +209,24 @@ class MainActivity : ComponentActivity() {
                     fi
 
                     echo "[4/5] Conferindo pacote ANGLE..."
-                    if settings get global angle_gl_driver_selection_pkgs | tr ',' '\\n' | grep -Fxq 'com.dts.freefireth'; then
-                        echo "OK: pacote encontrado na configuração."
-                    else
-                        echo "FALHA na etapa 4: pacote não encontrado na lista ANGLE."
-                        exit 1
-                    fi
+                    actual_pkgs="$(settings get global angle_gl_driver_selection_pkgs)"
+                    echo "VALOR LIDO - PACOTES: [$actual_pkgs]"
+                    case ",$actual_pkgs," in
+                        *",com.dts.freefireth,"*)
+                            echo "OK: pacote encontrado na configuração."
+                            ;;
+                        *)
+                            echo "FALHA na etapa 4: pacote não encontrado na lista ANGLE."
+                            exit 1
+                            ;;
+                    esac
 
                     echo "[5/5] Conferindo propriedade LOD..."
-                    if getprop debug.angle.feature_overrides_enabled | grep -Fxq 'forceTextureLodOffset$lod'; then
+                    actual_lod="$(getprop debug.angle.feature_overrides_enabled)"
+                    expected_lod="forceTextureLodOffset$lod"
+                    echo "VALOR LIDO - LOD: [$actual_lod]"
+                    echo "VALOR ESPERADO - LOD: [$expected_lod]"
+                    if [ "$actual_lod" = "$expected_lod" ]; then
                         echo "OK: propriedade LOD confirmada."
                     else
                         echo "FALHA na etapa 5: propriedade LOD não corresponde ao perfil selecionado."
