@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.ffgraphics.control.ui.theme.FFGraphicsControlTheme
 import rikka.shizuku.Shizuku
 
@@ -335,6 +336,178 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun GraphicsControlScreen(
+    shizukuStatus: String,
+    shizukuGranted: Boolean,
+    onRequestShizukuPermission: () -> Unit,
+    operationStatus: String,
+    isApplying: Boolean,
+    onApplyLod: (Int) -> Unit,
+    onRestoreOriginal: () -> Unit,
+) {
+    val destinations = listOf(
+        "Início",
+        "ANGLE / Texture LOD",
+        "Game Mode",
+        "FPS Control",
+        "Speed Profile",
+        "Animações do sistema"
+    )
+    var selectedPage by remember { mutableStateOf("Início") }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = Panel,
+                drawerContentColor = Color.White
+            ) {
+                Text(
+                    "FF GRAPHICS CONTROL",
+                    color = Accent,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(start = 20.dp, top = 28.dp, bottom = 6.dp)
+                )
+                Text(
+                    "Menu de otimizações",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 20.dp, bottom = 18.dp)
+                )
+                destinations.forEach { destination ->
+                    NavigationDrawerItem(
+                        label = { Text(destination, fontWeight = if (selectedPage == destination) FontWeight.Bold else FontWeight.Normal) },
+                        selected = selectedPage == destination,
+                        onClick = {
+                            selectedPage = destination
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = Accent.copy(alpha = 0.16f),
+                            selectedTextColor = Accent,
+                            unselectedTextColor = Color.White
+                        )
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    "As opções experimentais só serão ativadas após validação no aparelho.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                )
+            }
+        }
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = Background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Text("☰  MENU", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        selectedPage,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                when (selectedPage) {
+                    "Início" -> HomeDashboard(
+                        onOpenMenu = { scope.launch { drawerState.open() } },
+                        onOpenGraphics = { selectedPage = "ANGLE / Texture LOD" }
+                    )
+                    "ANGLE / Texture LOD" -> AngleLodScreen(
+                        shizukuStatus, shizukuGranted, onRequestShizukuPermission,
+                        operationStatus, isApplying, onApplyLod, onRestoreOriginal
+                    )
+                    else -> PlannedOptimizationPage(title = selectedPage)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDashboard(
+    onOpenMenu: () -> Unit,
+    onOpenGraphics: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("FF GRAPHICS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("CONTROL", color = Accent, fontSize = 32.sp, fontWeight = FontWeight.Black)
+                Text(
+                    "Controle suas configurações gráficas e ferramentas de otimização do Android em um só lugar.",
+                    color = Color.White, fontSize = 14.sp
+                )
+                Text(
+                    "Projeto independente • Android • Integração Shizuku",
+                    color = Muted, fontSize = 11.sp
+                )
+            }
+        }
+        Text("SOBRE O PROJETO", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "O FF Graphics Control reúne ajustes destinados ao Free Fire, com foco em controle gráfico, testes de compatibilidade e configurações reversíveis. O aplicativo não promete FPS extra: os resultados dependem do aparelho, da versão do Android e do próprio jogo.",
+            color = Muted, fontSize = 13.sp
+        )
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("OTIMIZAÇÃO DISPONÍVEL", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("ANGLE • Texture LOD", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Seleção do driver ANGLE e perfis LOD, com opção para voltar à seleção padrão do Android.", color = Muted, fontSize = 12.sp)
+                Button(
+                    onClick = onOpenGraphics,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF07130D))
+                ) { Text("ABRIR CONFIGURAÇÕES", fontWeight = FontWeight.Bold) }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("COMO NAVEGAR", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Use o botão MENU no topo para abrir o painel lateral e acessar cada seção. As funções ainda em avaliação aparecem identificadas como planejadas.", color = Muted, fontSize = 12.sp)
+            }
+        }
+        Text("FF Graphics Control • Criado por Jean", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun PlannedOptimizationPage(title: String) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title.uppercase(), color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                Text("Seção em preparação", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                Text(
+                    "Esta opção está no menu, mas ainda não executa comandos. Primeiro serão validados o suporte do Android, o comportamento no Galaxy A25 e um procedimento seguro de restauração.",
+                    color = Muted, fontSize = 13.sp
+                )
+                Text("Nenhuma alteração será aplicada ao aparelho por esta tela.", color = Color(0xFFFFC857), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AngleLodScreen(
     shizukuStatus: String,
     shizukuGranted: Boolean,
     onRequestShizukuPermission: () -> Unit,
