@@ -380,8 +380,8 @@ class MainActivity : ComponentActivity() {
                     else appendLine("settings put global private_dns_mode ${shellQuote(mode)}")
                     if (specifier == "null" || specifier.isBlank()) appendLine("settings delete global private_dns_specifier")
                     else appendLine("settings put global private_dns_specifier ${shellQuote(specifier)}")
-                    appendLine("echo \\"Modo restaurado: [$(settings get global private_dns_mode)]\\"")
-                    appendLine("echo \\"Servidor restaurado: [$(settings get global private_dns_specifier)]\\"")
+                    appendLine("echo \"Modo restaurado: [$(settings get global private_dns_mode)]\"")
+                    appendLine("echo \"Servidor restaurado: [$(settings get global private_dns_specifier)]\"")
                 }
                 val (code, output) = runShell(script)
                 runOnUiThread {
