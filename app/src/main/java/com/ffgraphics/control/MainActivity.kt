@@ -237,67 +237,56 @@ class MainActivity : ComponentActivity() {
         operationStatus = "Desativando ANGLE e removendo o ajuste LOD do Free Fire…"
         Thread {
             try {
-                val script = """
-                    set -e
+                fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 
-                    # Remove somente o pacote do Free Fire das listas de seleção ANGLE,
-                    # preservando configurações de outros aplicativos.
-                    PKGS="$(settings get global angle_gl_driver_selection_pkgs)"
-                    VALUES="$(settings get global angle_gl_driver_selection_values)"
+                val (_, current) = runShell("""
+                    printf 'PKGS=%s\\n' "$(settings get global angle_gl_driver_selection_pkgs)"
+                    printf 'VALUES=%s\\n' "$(settings get global angle_gl_driver_selection_values)"
+                """.trimIndent())
+                val state = current.lines().associate {
+                    val pair = it.split("=", limit = 2)
+                    pair[0] to pair.getOrElse(1) { "" }
+                }
+                val packages = state["PKGS"].orEmpty().takeUnless { it == "null" }.orEmpty()
+                val drivers = state["VALUES"].orEmpty().takeUnless { it == "null" }.orEmpty()
+                val packageList = packages.split(',').filter { it.isNotBlank() }
+                val driverList = drivers.split(',')
+                val kept = packageList.mapIndexedNotNull { index, pkg ->
+                    if (pkg == "com.dts.freefireth") null
+                    else pkg to driverList.getOrElse(index) { "default" }
+                }
 
-                    if [ "$PKGS" != "null" ] && [ -n "$PKGS" ]; then
-                        NEW_PKGS=""
-                        NEW_VALUES=""
-                        # Percorre os pacotes e mantém o valor de driver correspondente.
-                        OLD_PKGS="$PKGS"
-                        OLD_VALUES="$VALUES"
-                        while [ -n "$OLD_PKGS" ]; do
-                            PKG="${OLD_PKGS%%,*}"
-                            if [ "$OLD_PKGS" = "$PKG" ]; then OLD_PKGS=""; else OLD_PKGS="${OLD_PKGS#*,}"; fi
-
-                            VALUE=""
-                            if [ "$OLD_VALUES" != "null" ] && [ -n "$OLD_VALUES" ]; then
-                                VALUE="${OLD_VALUES%%,*}"
-                                if [ "$OLD_VALUES" = "$VALUE" ]; then OLD_VALUES=""; else OLD_VALUES="${OLD_VALUES#*,}"; fi
-                            fi
-
-                            if [ "$PKG" != "com.dts.freefireth" ]; then
-                                if [ -n "$NEW_PKGS" ]; then NEW_PKGS="$NEW_PKGS,$PKG"; NEW_VALUES="$NEW_VALUES,$VALUE";
-                                else NEW_PKGS="$PKG"; NEW_VALUES="$VALUE"; fi
-                            fi
-                        done
-
-                        if [ -n "$NEW_PKGS" ]; then
-                            settings put global angle_gl_driver_selection_pkgs "$NEW_PKGS"
-                            settings put global angle_gl_driver_selection_values "$NEW_VALUES"
-                        else
-                            settings delete global angle_gl_driver_selection_pkgs
-                            settings delete global angle_gl_driver_selection_values
-                        fi
-                    fi
-
-                    # Limpa o override de Texture LOD criado pelo aplicativo.
-                    setprop debug.angle.feature_overrides_enabled ""
-
-                    # Confirma que o Free Fire não está mais selecionado para ANGLE
-                    # e que não existe override LOD ativo.
-                    FINAL_PKGS="$(settings get global angle_gl_driver_selection_pkgs)"
-                    FINAL_LOD="$(getprop debug.angle.feature_overrides_enabled)"
-                    case ",$FINAL_PKGS," in
-                        *,com.dts.freefireth,*) echo "ERRO: Free Fire ainda aparece na lista ANGLE"; exit 2 ;;
-                    esac
-                    if [ -n "$FINAL_LOD" ]; then echo "ERRO: override LOD ainda ativo: $FINAL_LOD"; exit 3; fi
-                    echo RESTORE_DEFAULT_OK
-                """.trimIndent()
-
+                val script = buildString {
+                    appendLine("set -e")
+                    if (kept.isEmpty()) {
+                        appendLine("settings delete global angle_gl_driver_selection_pkgs")
+                        appendLine("settings delete global angle_gl_driver_selection_values")
+                    } else {
+                        appendLine("settings put global angle_gl_driver_selection_pkgs ${quote(kept.joinToString(",") { it.first })}")
+                        appendLine("settings put global angle_gl_driver_selection_values ${quote(kept.joinToString(",") { it.second })}")
+                    }
+                    appendLine("setprop debug.angle.feature_overrides_enabled ''")
+                }
                 val (exitCode, output) = runShell(script)
+                if (exitCode != 0) throw IllegalStateException(output.ifBlank { "O Android recusou a alteração." })
+
+                val (_, verify) = runShell("""
+                    printf 'PKGS=%s\\n' "$(settings get global angle_gl_driver_selection_pkgs)"
+                    printf 'LOD=%s\\n' "$(getprop debug.angle.feature_overrides_enabled)"
+                """.trimIndent())
+                val check = verify.lines().associate {
+                    val pair = it.split("=", limit = 2)
+                    pair[0] to pair.getOrElse(1) { "" }
+                }
+                val finalPackages = check["PKGS"].orEmpty()
+                val finalLod = check["LOD"].orEmpty()
+                if (finalPackages.split(',').any { it == "com.dts.freefireth" } || finalLod.isNotEmpty()) {
+                    throw IllegalStateException("A verificação indicou que ainda há uma configuração ANGLE/LOD ativa.")
+                }
+
                 runOnUiThread {
                     isApplying = false
-                    operationStatus = if (exitCode == 0 && output.contains("RESTORE_DEFAULT_OK")) {
-                        "ANGLE desativado para o Free Fire e override LOD limpo. O jogo voltará a usar o driver padrão do Android."
-                    } else {
-                        "Não foi possível confirmar a restauração (código $exitCode). ${output.ifBlank { "Sem detalhes do sistema." }}"
-                    }
+                    operationStatus = "ANGLE removido do Free Fire e override LOD limpo. O jogo usará a seleção padrão de driver do Android."
                 }
             } catch (exception: Exception) {
                 runOnUiThread {
