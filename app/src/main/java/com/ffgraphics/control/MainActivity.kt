@@ -47,8 +47,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-    private val binderReceivedListener = Runnable { refreshShizukuStatus() }
-    private val binderDeadListener = Runnable {
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshShizukuStatus() }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
         shizukuGranted = false
         shizukuStatus = "Conexão Shizuku perdida. Verifique se o serviço está ativo."
     }
