@@ -1,6 +1,6 @@
-
 package com.ffgraphics.control
 
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ffgraphics.control.ui.theme.FFGraphicsControlTheme
+import rikka.shizuku.Shizuku
+
+private const val SHIZUKU_PERMISSION_REQUEST = 1001
 
 private val Background = Color(0xFF0D1017)
 private val Panel = Color(0xFF171C26)
@@ -28,18 +31,116 @@ private val Accent = Color(0xFF39D98A)
 private val Muted = Color(0xFF9AA6B8)
 
 class MainActivity : ComponentActivity() {
+
+    private var shizukuStatus by mutableStateOf("Verificando serviço Shizuku…")
+    private var shizukuGranted by mutableStateOf(false)
+
+    private val permissionResultListener =
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == SHIZUKU_PERMISSION_REQUEST) {
+                refreshShizukuStatus()
+                if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                    shizukuStatus = "Autorização concedida. Shizuku conectado."
+                } else {
+                    shizukuStatus = "Autorização negada. Você pode tentar novamente."
+                }
+            }
+        }
+
+    private val binderReceivedListener = Runnable { refreshShizukuStatus() }
+    private val binderDeadListener = Runnable {
+        shizukuGranted = false
+        shizukuStatus = "Conexão Shizuku perdida. Verifique se o serviço está ativo."
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        Shizuku.addBinderReceivedListener(binderReceivedListener)
+        Shizuku.addBinderDeadListener(binderDeadListener)
+        refreshShizukuStatus()
+
         setContent {
             FFGraphicsControlTheme {
-                GraphicsControlScreen()
+                GraphicsControlScreen(
+                    shizukuStatus = shizukuStatus,
+                    shizukuGranted = shizukuGranted,
+                    onRequestShizukuPermission = { requestShizukuPermission() }
+                )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshShizukuStatus()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permissionResultListener)
+        Shizuku.removeBinderReceivedListener(binderReceivedListener)
+        Shizuku.removeBinderDeadListener(binderDeadListener)
+        super.onDestroy()
+    }
+
+    private fun refreshShizukuStatus() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                shizukuGranted = false
+                shizukuStatus = "Serviço Shizuku não encontrado. Inicie o serviço e tente novamente."
+                return
+            }
+
+            if (Shizuku.isPreV11()) {
+                shizukuGranted = false
+                shizukuStatus = "Versão do Shizuku não compatível. Atualize o aplicativo Shizuku."
+                return
+            }
+
+            shizukuGranted =
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+
+            shizukuStatus = if (shizukuGranted) {
+                "Autorizado • Shizuku conectado"
+            } else {
+                "Shizuku conectado • autorização necessária"
+            }
+        } catch (exception: Exception) {
+            shizukuGranted = false
+            shizukuStatus = "Não foi possível verificar o Shizuku: ${exception.message ?: "erro desconhecido"}"
+        }
+    }
+
+    private fun requestShizukuPermission() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                refreshShizukuStatus()
+                return
+            }
+
+            if (Shizuku.isPreV11()) {
+                shizukuStatus = "Atualize o Shizuku para uma versão compatível."
+                return
+            }
+
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                refreshShizukuStatus()
+            } else {
+                Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST)
+            }
+        } catch (exception: Exception) {
+            shizukuStatus = "Falha ao solicitar autorização: ${exception.message ?: "erro desconhecido"}"
         }
     }
 }
 
 @Composable
-private fun GraphicsControlScreen() {
+private fun GraphicsControlScreen(
+    shizukuStatus: String,
+    shizukuGranted: Boolean,
+    onRequestShizukuPermission: () -> Unit
+) {
     var selectedLod by remember { mutableIntStateOf(3) }
     var status by remember {
         mutableStateOf("Nenhuma configuração foi aplicada.")
@@ -202,15 +303,23 @@ private fun GraphicsControlScreen() {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Shizuku: integração ainda não configurada",
-                        color = Color(0xFFFFC857),
+                        "Shizuku: $shizukuStatus",
+                        color = if (shizukuGranted) Accent else Color(0xFFFFC857),
                         fontSize = 13.sp
                     )
-                    Text(
-                        "Esta versão ainda não executa comandos no Android.",
-                        color = Muted,
-                        fontSize = 12.sp
-                    )
+                    Button(
+                        onClick = onRequestShizukuPermission,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (shizukuGranted) PanelAlt else Accent,
+                            contentColor = if (shizukuGranted) Color.White else Color(0xFF07130D)
+                        )
+                    ) {
+                        Text(
+                            if (shizukuGranted) "VERIFICAR CONEXÃO" else "CONECTAR AO SHIZUKU",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     OutlinedButton(
                         onClick = { showInfo = true },
                         modifier = Modifier.fillMaxWidth()
@@ -222,7 +331,11 @@ private fun GraphicsControlScreen() {
 
             Button(
                 onClick = {
-                    status = "LOD $selectedLod selecionado. Ainda não foi aplicado."
+                    status = if (shizukuGranted) {
+                        "Shizuku autorizado. Os controles de aplicação ainda estão em desenvolvimento; nenhuma alteração foi aplicada."
+                    } else {
+                        "Conecte e autorize o Shizuku antes de continuar."
+                    }
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -260,7 +373,7 @@ private fun GraphicsControlScreen() {
             }
 
             Text(
-                "FF Graphics Control • Interface v1",
+                "FF Graphics Control • Integração Shizuku",
                 color = Color(0xFF697588),
                 fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -274,8 +387,8 @@ private fun GraphicsControlScreen() {
             title = { Text("Autorização Shizuku") },
             text = {
                 Text(
-                    "A integração com Shizuku ainda não está ativa. " +
-                    "Nenhuma configuração do sistema é modificada nesta versão."
+                    "O FF Graphics Control verifica se o serviço Shizuku está ativo e solicita autorização pelo próprio Android. " +
+                    "A autorização ainda não aplica configurações gráficas; essa função será implementada separadamente."
                 )
             },
             confirmButton = {
