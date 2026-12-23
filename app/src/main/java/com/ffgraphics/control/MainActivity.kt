@@ -142,7 +142,8 @@ class MainActivity : ComponentActivity() {
 
 
     private fun runShell(script: String): Pair<Int, String> {
-        val process = Shizuku.newProcess(arrayOf("sh", "-c", script), null, null)
+        // Junta stderr ao stdout para mostrar os erros reais dos comandos Android.
+        val process = Shizuku.newProcess(arrayOf("sh", "-c", "exec 2>&1\n$script"), null, null)
         val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
         val exitCode = process.waitFor()
         process.destroy()
@@ -380,20 +381,6 @@ private fun GraphicsControlScreen(
                         color = Muted,
                         fontSize = 12.sp
                     )
-                }
-            }
-
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("PERFIS RÁPIDOS", color = Color.White, fontWeight = FontWeight.Bold)
-                    Text("Atalhos experimentais para os níveis LOD.", color = Muted, fontSize = 11.sp)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("LOD 1" to 1, "LOD 2" to 2, "LOD 3" to 3, "LOD 4" to 4).forEach { (name, lod) ->
-                            OutlinedButton(onClick = { selectedLod = lod }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) {
-                                Text(name, fontSize = 9.sp)
-                            }
-                        }
-                    }
                 }
             }
 
