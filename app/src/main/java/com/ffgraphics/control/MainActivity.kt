@@ -178,6 +178,78 @@ class MainActivity : ComponentActivity() {
         return exitCode to output
     }
 
+    private fun saveOriginalBackup() {
+        val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
+        if (prefs.getBoolean("exists", false)) return
+        val (_, pkgs) = runShell("settings get global angle_gl_driver_selection_pkgs")
+        val (_, values) = runShell("settings get global angle_gl_driver_selection_values")
+        val (_, lod) = runShell("getprop debug.angle.feature_overrides_enabled")
+        prefs.edit()
+            .putString("pkgs", pkgs.trim())
+            .putString("values", values.trim())
+            .putString("lod", lod.trim())
+            .putBoolean("exists", true)
+            .apply()
+    }
+
+    private fun restoreBackup() {
+        if (!hasShizukuPermission()) return
+        val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
+        if (!prefs.getBoolean("exists", false)) {
+            operationStatus = "Nenhum backup foi salvo ainda."
+            return
+        }
+        isApplying = true
+        operationStatus = "Restaurando o backup original…"
+        Thread {
+            try {
+                val pkgs = prefs.getString("pkgs", "null") ?: "null"
+                val values = prefs.getString("values", "null") ?: "null"
+                val lod = prefs.getString("lod", "") ?: ""
+                val script = buildString {
+                    appendLine("set -e")
+                    if (pkgs == "null") appendLine("settings delete global angle_gl_driver_selection_pkgs")
+                    else appendLine("settings put global angle_gl_driver_selection_pkgs " + shellQuote(pkgs))
+                    if (values == "null") appendLine("settings delete global angle_gl_driver_selection_values")
+                    else appendLine("settings put global angle_gl_driver_selection_values " + shellQuote(values))
+                    appendLine("setprop debug.angle.feature_overrides_enabled " + shellQuote(lod))
+                }
+                val (code, output) = runShell(script)
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) "Backup restaurado. " + output else "Falha ao restaurar backup: " + output
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = "Erro ao restaurar backup: " + (e.message ?: "erro desconhecido")
+                }
+            }
+        }.apply { name = "FFGraphics-RestoreBackup"; isDaemon = true; start() }
+    }
+
+    private fun shellQuote(value: String): String =
+        "'" + value.replace("'", "'\\''") + "'"
+
+    private fun compareSettings() {
+        if (!hasShizukuPermission()) return
+        Thread {
+            try {
+                val (_, pkgs) = runShell("settings get global angle_gl_driver_selection_pkgs")
+                val (_, values) = runShell("settings get global angle_gl_driver_selection_values")
+                val (_, lod) = runShell("getprop debug.angle.feature_overrides_enabled")
+                val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
+                val report = "ANTES: PKGS=" + prefs.getString("pkgs", "sem backup") +
+                    " | VALUES=" + prefs.getString("values", "sem backup") +
+                    " | LOD=" + prefs.getString("lod", "sem backup") +
+                    "\\nAGORA: PKGS=" + pkgs + " | VALUES=" + values + " | LOD=" + lod
+                runOnUiThread { comparisonStatus = report }
+            } catch (e: Exception) {
+                runOnUiThread { comparisonStatus = "Falha na comparação: " + (e.message ?: "erro desconhecido") }
+            }
+        }.apply { name = "FFGraphics-Compare"; isDaemon = true; start() }
+    }
+
     private fun applyLod(lod: Int) {
         if (lod !in 2..4) return
         if (!hasShizukuPermission()) return
@@ -187,6 +259,7 @@ class MainActivity : ComponentActivity() {
 
         Thread {
             try {
+                saveOriginalBackup()
                 val (exitCode, output) = runShell("""
                     set -e
                     settings put global angle_gl_driver_selection_pkgs com.dts.freefireth
