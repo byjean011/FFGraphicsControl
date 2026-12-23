@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.ffgraphics.control.ui.theme.FFGraphicsControlTheme
 import rikka.shizuku.Shizuku
 
@@ -73,6 +74,10 @@ class MainActivity : ComponentActivity() {
                     isApplying = isApplying,
                     onApplyLod = { lod -> applyLod(lod) },
                     onRestoreOriginal = { restoreOriginal() },
+                    onGameMode = { mode -> applyGameMode(mode) },
+                    onFpsControl = { enabled -> applyFpsControl(enabled) },
+                    onAnimations = { enabled -> applyAnimations(enabled) },
+                    onCompileProfile = { compileSpeedProfile() },
                 )
             }
         }
@@ -249,6 +254,116 @@ class MainActivity : ComponentActivity() {
         }.apply { name = "FFGraphics-Apply"; isDaemon = true; start() }
     }
 
+    private fun runOptimization(title: String, script: String) {
+        if (!hasShizukuPermission()) return
+        isApplying = true
+        operationStatus = "$title em execução…"
+        Thread {
+            try {
+                val (code, output) = runShell(script)
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) "$title concluído. ${output.ifBlank { "Comando finalizado sem saída adicional." }}"
+                    else "$title falhou (código $code). ${output.ifBlank { "O Android não forneceu detalhes." }}"
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = "$title: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+        }.apply { name = "FFGraphics-Optimization"; isDaemon = true; start() }
+    }
+
+    private fun applyGameMode(mode: String) {
+        if (mode !in listOf("performance", "standard")) return
+        runOptimization(
+            if (mode == "performance") "Game Mode Performance" else "Game Mode padrão",
+            "cmd game mode $mode com.dts.freefireth"
+        )
+    }
+
+    private fun applyFpsControl(enable: Boolean) {
+        if (!hasShizukuPermission()) return
+        isApplying = true
+        operationStatus = "Configurando intervenção de FPS…"
+        Thread {
+            try {
+                val prefs = getSharedPreferences("optimization_backup", MODE_PRIVATE)
+                if (!prefs.getBoolean("fps_saved", false)) {
+                    val (_, current) = runShell("device_config get game_overlay com.dts.freefireth")
+                    prefs.edit().putString("fps_original", current.trim()).putBoolean("fps_saved", true).apply()
+                }
+                val script = if (enable) {
+                    "device_config put game_overlay com.dts.freefireth 'mode=2,fps=60'"
+                } else {
+                    val original = prefs.getString("fps_original", "null") ?: "null"
+                    if (original.isBlank() || original == "null") {
+                        "device_config delete game_overlay com.dts.freefireth"
+                    } else {
+                        "device_config put game_overlay com.dts.freefireth ${shellQuote(original)}"
+                    }
+                }
+                val (code, output) = runShell(script)
+                val (_, current) = runShell("device_config get game_overlay com.dts.freefireth")
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) {
+                        if (enable) "Intervenção solicitada: alvo de 60 FPS. Valor atual: $current. O suporte depende do Android/OEM."
+                        else "Configuração anterior de FPS restaurada. Valor atual: $current."
+                    } else "Falha no controle de FPS (código $code). ${output.ifBlank { "Sem detalhes do sistema." }}"
+                }
+            } catch (e: Exception) {
+                runOnUiThread { isApplying = false; operationStatus = "Erro no controle de FPS: ${e.message}" }
+            }
+        }.apply { name = "FFGraphics-FPS"; isDaemon = true; start() }
+    }
+
+    private fun applyAnimations(enable: Boolean) {
+        if (!hasShizukuPermission()) return
+        isApplying = true
+        operationStatus = if (enable) "Salvando animações originais e aplicando 0,5x…" else "Restaurando animações originais…"
+        Thread {
+            try {
+                val prefs = getSharedPreferences("optimization_backup", MODE_PRIVATE)
+                val keys = listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+                if (!prefs.getBoolean("animations_saved", false)) {
+                    val editor = prefs.edit()
+                    keys.forEach { key ->
+                        val (_, value) = runShell("settings get global $key")
+                        editor.putString("animation_$key", value.trim())
+                    }
+                    editor.putBoolean("animations_saved", true).apply()
+                }
+                val script = buildString {
+                    appendLine("set -e")
+                    keys.forEach { key ->
+                        val value = if (enable) "0.5" else (prefs.getString("animation_$key", "1.0") ?: "1.0")
+                        if (value == "null" || value.isBlank()) appendLine("settings delete global $key")
+                        else appendLine("settings put global $key ${shellQuote(value)}")
+                    }
+                }
+                val (code, output) = runShell(script)
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) {
+                        if (enable) "Animações ajustadas para 0,5x. Isso deixa a interface mais ágil, mas não aumenta diretamente o FPS do jogo."
+                        else "Valores originais das animações restaurados."
+                    } else "Falha nas animações (código $code). ${output.ifBlank { "Sem detalhes do sistema." }}"
+                }
+            } catch (e: Exception) {
+                runOnUiThread { isApplying = false; operationStatus = "Erro nas animações: ${e.message}" }
+            }
+        }.apply { name = "FFGraphics-Animations"; isDaemon = true; start() }
+    }
+
+    private fun compileSpeedProfile() {
+        runOptimization(
+            "Compilação speed-profile",
+            "cmd package compile -m speed-profile -f com.dts.freefireth"
+        )
+    }
+
     private fun hasShizukuPermission(): Boolean {
         return try {
             if (Shizuku.pingBinder() &&
@@ -335,6 +450,244 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun GraphicsControlScreen(
+    shizukuStatus: String,
+    shizukuGranted: Boolean,
+    onRequestShizukuPermission: () -> Unit,
+    operationStatus: String,
+    isApplying: Boolean,
+    onApplyLod: (Int) -> Unit,
+    onRestoreOriginal: () -> Unit,
+    onGameMode: (String) -> Unit,
+    onFpsControl: (Boolean) -> Unit,
+    onAnimations: (Boolean) -> Unit,
+    onCompileProfile: () -> Unit,
+) {
+    val destinations = listOf(
+        "Início",
+        "ANGLE / Texture LOD",
+        "Game Mode",
+        "FPS Control",
+        "Speed Profile",
+        "Animações do sistema"
+    )
+    var selectedPage by remember { mutableStateOf("Início") }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = Panel,
+                drawerContentColor = Color.White
+            ) {
+                Text(
+                    "FF GRAPHICS CONTROL",
+                    color = Accent,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(start = 20.dp, top = 28.dp, bottom = 6.dp)
+                )
+                Text(
+                    "Menu de otimizações",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 20.dp, bottom = 18.dp)
+                )
+                destinations.forEach { destination ->
+                    NavigationDrawerItem(
+                        label = { Text(destination, fontWeight = if (selectedPage == destination) FontWeight.Bold else FontWeight.Normal) },
+                        selected = selectedPage == destination,
+                        onClick = {
+                            selectedPage = destination
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = Accent.copy(alpha = 0.16f),
+                            selectedTextColor = Accent,
+                            unselectedTextColor = Color.White
+                        )
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    "As opções experimentais só serão ativadas após validação no aparelho.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                )
+            }
+        }
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = Background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Text("☰  MENU", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        selectedPage,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                when (selectedPage) {
+                    "Início" -> HomeDashboard(
+                        onOpenMenu = { scope.launch { drawerState.open() } },
+                        onOpenGraphics = { selectedPage = "ANGLE / Texture LOD" }
+                    )
+                    "ANGLE / Texture LOD" -> AngleLodScreen(
+                        shizukuStatus, shizukuGranted, onRequestShizukuPermission,
+                        operationStatus, isApplying, onApplyLod, onRestoreOriginal
+                    )
+                    "Game Mode" -> GameModeScreen(operationStatus, isApplying, onGameMode)
+                    "FPS Control" -> FpsControlScreen(operationStatus, isApplying, onFpsControl)
+                    "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
+                    "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
+                    else -> PlannedOptimizationPage(title = selectedPage)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDashboard(
+    onOpenMenu: () -> Unit,
+    onOpenGraphics: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("FF GRAPHICS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("CONTROL", color = Accent, fontSize = 32.sp, fontWeight = FontWeight.Black)
+                Text(
+                    "Controle suas configurações gráficas e ferramentas de otimização do Android em um só lugar.",
+                    color = Color.White, fontSize = 14.sp
+                )
+                Text(
+                    "Projeto independente • Android • Integração Shizuku",
+                    color = Muted, fontSize = 11.sp
+                )
+            }
+        }
+        Text("SOBRE O PROJETO", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "O FF Graphics Control reúne ajustes destinados ao Free Fire, com foco em controle gráfico, testes de compatibilidade e configurações reversíveis. O aplicativo não promete FPS extra: os resultados dependem do aparelho, da versão do Android e do próprio jogo.",
+            color = Muted, fontSize = 13.sp
+        )
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("OTIMIZAÇÃO DISPONÍVEL", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("ANGLE • Texture LOD", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Seleção do driver ANGLE e perfis LOD, com opção para voltar à seleção padrão do Android.", color = Muted, fontSize = 12.sp)
+                Button(
+                    onClick = onOpenGraphics,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF07130D))
+                ) { Text("ABRIR CONFIGURAÇÕES", fontWeight = FontWeight.Bold) }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("COMO NAVEGAR", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Use o botão MENU no topo para abrir o painel lateral e acessar cada seção. As funções ainda em avaliação aparecem identificadas como planejadas.", color = Muted, fontSize = 12.sp)
+            }
+        }
+        Text("FF Graphics Control • Criado por Jean", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun OptimizationScaffold(title: String, description: String, status: String, busy: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(title.uppercase(), color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                Text(description, color = Muted, fontSize = 13.sp)
+                content()
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(14.dp)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(if (busy) "EXECUTANDO" else "STATUS", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(status, color = Color.White, fontSize = 12.sp)
+            }
+        }
+        Text("Os comandos são executados pelo Shizuku. Confira o resultado antes de abrir o jogo.", color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun ActionButton(text: String, enabled: Boolean, onClick: () -> Unit, secondary: Boolean = false) {
+    if (secondary) {
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(text) }
+    } else {
+        Button(
+            onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF07130D))
+        ) { Text(text, fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
+private fun GameModeScreen(status: String, busy: Boolean, onApply: (String) -> Unit) {
+    OptimizationScaffold(
+        "Game Mode", "Solicita ao Android o modo de desempenho para o Free Fire. O fabricante pode ignorar ou não oferecer suporte a esse modo.",
+        status, busy
+    ) {
+        ActionButton("ATIVAR PERFORMANCE", !busy, { onApply("performance") })
+        ActionButton("VOLTAR AO PADRÃO", !busy, { onApply("standard") }, true)
+    }
+}
+
+@Composable
+private fun FpsControlScreen(status: String, busy: Boolean, onApply: (Boolean) -> Unit) {
+    OptimizationScaffold(
+        "FPS Control", "Solicita uma intervenção experimental com alvo de 60 FPS pelo Game Mode do Android. Não desbloqueia FPS e pode não ser suportada pelo fabricante.",
+        status, busy
+    ) {
+        ActionButton("SOLICITAR ALVO DE 60 FPS", !busy, { onApply(true) })
+        ActionButton("RESTAURAR CONFIGURAÇÃO ANTERIOR", !busy, { onApply(false) }, true)
+    }
+}
+
+@Composable
+private fun SpeedProfileScreen(status: String, busy: Boolean, onCompile: () -> Unit) {
+    OptimizationScaffold(
+        "Speed Profile", "Solicita ao gerenciador de pacotes uma compilação baseada no perfil de uso. Pode melhorar a execução de código, mas não garante aumento de FPS. A compilação não tem reversão exata para o estado anterior.",
+        status, busy
+    ) {
+        ActionButton("COMPILAR FREE FIRE", !busy, onCompile)
+    }
+}
+
+@Composable
+private fun AnimationsScreen(status: String, busy: Boolean, onApply: (Boolean) -> Unit) {
+    OptimizationScaffold(
+        "Animações do sistema", "Ajusta as três escalas globais de animação para 0,5x. Isso afeta a interface do Android, não o renderizador do Free Fire. Os valores anteriores são salvos para restauração.",
+        status, busy
+    ) {
+        ActionButton("APLICAR 0,5X", !busy, { onApply(true) })
+        ActionButton("RESTAURAR VALORES ORIGINAIS", !busy, { onApply(false) }, true)
+    }
+}
+
+@Composable
+private fun AngleLodScreen(
     shizukuStatus: String,
     shizukuGranted: Boolean,
     onRequestShizukuPermission: () -> Unit,
