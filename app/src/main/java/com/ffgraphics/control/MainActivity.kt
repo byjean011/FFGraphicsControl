@@ -36,9 +36,6 @@ class MainActivity : ComponentActivity() {
     private var shizukuGranted by mutableStateOf(false)
     private var operationStatus by mutableStateOf("Nenhuma configuração foi aplicada.")
     private var isApplying by mutableStateOf(false)
-    private var compatibilityStatus by mutableStateOf("Aguardando verificação de compatibilidade…")
-    private var backupAvailable by mutableStateOf(false)
-    private var comparisonStatus by mutableStateOf("Execute a comparação para visualizar os valores.")
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -49,7 +46,6 @@ class MainActivity : ComponentActivity() {
                 } else {
                     shizukuStatus = "Autorização negada. Você pode tentar novamente."
                 }
-                refreshCompatibilityStatus()
             }
         }
 
@@ -66,23 +62,17 @@ class MainActivity : ComponentActivity() {
         Shizuku.addBinderReceivedListener(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         refreshShizukuStatus()
-        refreshCompatibilityStatus()
 
         setContent {
             FFGraphicsControlTheme {
                 GraphicsControlScreen(
                     shizukuStatus = shizukuStatus,
                     shizukuGranted = shizukuGranted,
-                    compatibilityStatus = compatibilityStatus,
                     onRequestShizukuPermission = { requestShizukuPermission() },
                     operationStatus = operationStatus,
                     isApplying = isApplying,
                     onApplyLod = { lod -> applyLod(lod) },
                     onRestoreOriginal = { restoreOriginal() },
-                    backupAvailable = backupAvailable,
-                    comparisonStatus = comparisonStatus,
-                    onRestoreBackup = { restoreBackup() },
-                    onCompare = { compareSettings() }
                 )
             }
         }
@@ -92,7 +82,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshShizukuStatus()
         refreshCompatibilityStatus()
-        backupAvailable = getSharedPreferences("graphics_backup", MODE_PRIVATE).getBoolean("exists", false)
     }
 
     override fun onDestroy() {
@@ -153,30 +142,6 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun refreshCompatibilityStatus() {
-        if (!shizukuGranted) {
-            compatibilityStatus = "Conecte e autorize o Shizuku para consultar a ROM."
-            return
-        }
-
-        Thread {
-            try {
-                val (_, output) = runShell("getprop ro.gfx.angle.supported")
-                val value = output.trim().lowercase()
-                val status = when (value) {
-                    "true" -> "ANGLE presente na ROM. O efeito do LOD no Free Fire ainda precisa ser testado."
-                    "false" -> "A ROM informa que não inclui suporte ao ANGLE. Os perfis podem não funcionar."
-                    else -> "A ROM não informa suporte ao ANGLE. Compatibilidade não confirmada."
-                }
-                runOnUiThread { compatibilityStatus = status }
-            } catch (exception: Exception) {
-                runOnUiThread {
-                    compatibilityStatus = "Não foi possível consultar o suporte ao ANGLE: ${exception.message ?: "erro desconhecido"}"
-                }
-            }
-        }.apply { name = "FFGraphics-Compatibility"; isDaemon = true; start() }
-    }
-
     private fun runShell(script: String): Pair<Int, String> {
         val process = Shizuku.newProcess(arrayOf("sh", "-c", script), null, null)
         val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
@@ -199,63 +164,8 @@ class MainActivity : ComponentActivity() {
             .apply()
     }
 
-    private fun restoreBackup() {
-        if (!hasShizukuPermission()) return
-        val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
-        if (!prefs.getBoolean("exists", false)) {
-            operationStatus = "Nenhum backup foi salvo ainda."
-            return
-        }
-        isApplying = true
-        operationStatus = "Restaurando o backup original…"
-        Thread {
-            try {
-                val pkgs = prefs.getString("pkgs", "null") ?: "null"
-                val values = prefs.getString("values", "null") ?: "null"
-                val lod = prefs.getString("lod", "") ?: ""
-                val script = buildString {
-                    appendLine("set -e")
-                    if (pkgs == "null") appendLine("settings delete global angle_gl_driver_selection_pkgs")
-                    else appendLine("settings put global angle_gl_driver_selection_pkgs " + shellQuote(pkgs))
-                    if (values == "null") appendLine("settings delete global angle_gl_driver_selection_values")
-                    else appendLine("settings put global angle_gl_driver_selection_values " + shellQuote(values))
-                    appendLine("setprop debug.angle.feature_overrides_enabled " + shellQuote(lod))
-                }
-                val (code, output) = runShell(script)
-                runOnUiThread {
-                    isApplying = false
-                    operationStatus = if (code == 0) "Backup restaurado. " + output else "Falha ao restaurar backup: " + output
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    isApplying = false
-                    operationStatus = "Erro ao restaurar backup: " + (e.message ?: "erro desconhecido")
-                }
-            }
-        }.apply { name = "FFGraphics-RestoreBackup"; isDaemon = true; start() }
-    }
-
     private fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
-
-    private fun compareSettings() {
-        if (!hasShizukuPermission()) return
-        Thread {
-            try {
-                val (_, pkgs) = runShell("settings get global angle_gl_driver_selection_pkgs")
-                val (_, values) = runShell("settings get global angle_gl_driver_selection_values")
-                val (_, lod) = runShell("getprop debug.angle.feature_overrides_enabled")
-                val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
-                val report = "ANTES: PKGS=" + prefs.getString("pkgs", "sem backup") +
-                    " | VALUES=" + prefs.getString("values", "sem backup") +
-                    " | LOD=" + prefs.getString("lod", "sem backup") +
-                    "\\nAGORA: PKGS=" + pkgs + " | VALUES=" + values + " | LOD=" + lod
-                runOnUiThread { comparisonStatus = report }
-            } catch (e: Exception) {
-                runOnUiThread { comparisonStatus = "Falha na comparação: " + (e.message ?: "erro desconhecido") }
-            }
-        }.apply { name = "FFGraphics-Compare"; isDaemon = true; start() }
-    }
 
     private fun applyLod(lod: Int) {
         if (lod !in 2..4) return
@@ -285,7 +195,6 @@ class MainActivity : ComponentActivity() {
 
                 runOnUiThread {
                     isApplying = false
-                    backupAvailable = true
                     operationStatus = if (exitCode == 0 && output.contains("OK: LOD $lod")) {
                         "LOD $lod aplicado e verificado. A configuração original foi salva para restauração."
                     } else {
@@ -389,16 +298,11 @@ class MainActivity : ComponentActivity() {
 private fun GraphicsControlScreen(
     shizukuStatus: String,
     shizukuGranted: Boolean,
-    compatibilityStatus: String,
     onRequestShizukuPermission: () -> Unit,
     operationStatus: String,
     isApplying: Boolean,
     onApplyLod: (Int) -> Unit,
     onRestoreOriginal: () -> Unit,
-    backupAvailable: Boolean,
-    comparisonStatus: String,
-    onRestoreBackup: () -> Unit,
-    onCompare: () -> Unit
 ) {
     var selectedLod by remember { mutableIntStateOf(3) }
     var showInfo by remember { mutableStateOf(false) }
@@ -476,32 +380,6 @@ private fun GraphicsControlScreen(
                         "com.dts.freefireth",
                         color = Muted,
                         fontSize = 12.sp
-                    )
-                }
-            }
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Panel),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Text(
-                        "COMPATIBILIDADE",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        compatibilityStatus,
-                        color = Muted,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        "Essa leitura verifica apenas se a ROM declara suporte ao ANGLE; não comprova que o driver ou o ajuste LOD esteja ativo no jogo.",
-                        color = Color(0xFF78869A),
-                        fontSize = 10.sp
                     )
                 }
             }
@@ -647,20 +525,6 @@ private fun GraphicsControlScreen(
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Text("DESATIVAR ANGLE — GRÁFICOS PADRÃO")
-            }
-
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("BACKUP E COMPARAÇÃO", color = Color.White, fontWeight = FontWeight.Bold)
-                    Text(if (backupAvailable) "Backup original disponível." else "O backup será criado automaticamente antes da primeira aplicação.", color = Muted, fontSize = 11.sp)
-                    OutlinedButton(onClick = onRestoreBackup, enabled = shizukuGranted && backupAvailable && !isApplying, modifier = Modifier.fillMaxWidth()) {
-                        Text("RESTAURAR BACKUP EXATO")
-                    }
-                    OutlinedButton(onClick = onCompare, enabled = shizukuGranted && !isApplying, modifier = Modifier.fillMaxWidth()) {
-                        Text("COMPARAR ANTES / DEPOIS")
-                    }
-                    Text(comparisonStatus, color = Muted, fontSize = 10.sp)
-                }
             }
 
             Card(
