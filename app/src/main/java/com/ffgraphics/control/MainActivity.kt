@@ -188,7 +188,43 @@ class MainActivity : ComponentActivity() {
                     if settings put global angle_gl_driver_selection_pkgs ${shellQuote(mapping.keys.joinToString(","))}; then
                         echo "OK: lista de pacotes atualizada."
                     else
-                        rc=\${'
+                        echo "FALHA na etapa 1: não foi possível atualizar a lista de pacotes ANGLE."
+                        exit 1
+                    fi
+
+                    echo "[2/5] Atualizando a lista de drivers..."
+                    if settings put global angle_gl_driver_selection_values ${shellQuote(mapping.values.joinToString(","))}; then
+                        echo "OK: lista de drivers atualizada."
+                    else
+                        echo "FALHA na etapa 2: não foi possível atualizar a lista de drivers."
+                        exit 1
+                    fi
+
+                    echo "[3/5] Aplicando propriedade Texture LOD..."
+                    if setprop debug.angle.feature_overrides_enabled forceTextureLodOffset$lod; then
+                        echo "OK: propriedade enviada."
+                    else
+                        echo "FALHA na etapa 3: setprop não conseguiu aplicar a propriedade LOD."
+                        exit 1
+                    fi
+
+                    echo "[4/5] Conferindo pacote ANGLE..."
+                    if settings get global angle_gl_driver_selection_pkgs | tr ',' '\\n' | grep -Fxq 'com.dts.freefireth'; then
+                        echo "OK: pacote encontrado na configuração."
+                    else
+                        echo "FALHA na etapa 4: pacote não encontrado na lista ANGLE."
+                        exit 1
+                    fi
+
+                    echo "[5/5] Conferindo propriedade LOD..."
+                    if getprop debug.angle.feature_overrides_enabled | grep -Fxq 'forceTextureLodOffset$lod'; then
+                        echo "OK: propriedade LOD confirmada."
+                    else
+                        echo "FALHA na etapa 5: propriedade LOD não corresponde ao perfil selecionado."
+                        exit 1
+                    fi
+                    echo "OK: LOD $lod"
+                """.trimIndent())
 
                 runOnUiThread {
                     isApplying = false
