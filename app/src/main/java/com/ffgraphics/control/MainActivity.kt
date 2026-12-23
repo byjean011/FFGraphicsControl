@@ -267,19 +267,25 @@ class MainActivity : ComponentActivity() {
         Thread {
             try {
                 saveOriginalBackup()
+                val (_, currentPkgs) = runShell("settings get global angle_gl_driver_selection_pkgs")
+                val (_, currentValues) = runShell("settings get global angle_gl_driver_selection_values")
+                val packages = currentPkgs.trim().takeUnless { it == "null" }.orEmpty().split(',').filter { it.isNotBlank() }
+                val values = currentValues.trim().takeUnless { it == "null" }.orEmpty().split(',').filter { it.isNotBlank() }
+                val mapping = packages.mapIndexed { index, pkg -> pkg to values.getOrElse(index) { "default" } }.toMap().toMutableMap()
+                mapping["com.dts.freefireth"] = "angle"
                 val (exitCode, output) = runShell("""
                     set -e
-                    settings put global angle_gl_driver_selection_pkgs com.dts.freefireth
-                    settings put global angle_gl_driver_selection_values angle
+                    settings put global angle_gl_driver_selection_pkgs ${shellQuote(mapping.keys.joinToString(","))}
+                    settings put global angle_gl_driver_selection_values ${shellQuote(mapping.values.joinToString(","))}
                     setprop debug.angle.feature_overrides_enabled forceTextureLodOffset$lod
-                    test "$(settings get global angle_gl_driver_selection_pkgs)" = "com.dts.freefireth"
-                    test "$(settings get global angle_gl_driver_selection_values)" = "angle"
+                    test "$(settings get global angle_gl_driver_selection_pkgs | tr ',' '\\n' | grep -cx 'com.dts.freefireth')" = "1"
                     test "$(getprop debug.angle.feature_overrides_enabled)" = "forceTextureLodOffset$lod"
                     echo "OK: LOD $lod"
                 """.trimIndent())
 
                 runOnUiThread {
                     isApplying = false
+                    backupAvailable = true
                     operationStatus = if (exitCode == 0 && output.contains("OK: LOD $lod")) {
                         "LOD $lod aplicado e verificado. A configuração original foi salva para restauração."
                     } else {
