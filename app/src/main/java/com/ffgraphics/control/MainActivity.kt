@@ -160,9 +160,9 @@ class MainActivity : ComponentActivity() {
                 val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
                 if (!prefs.getBoolean("original_saved", false)) {
                     val snapshotScript = """
-                        printf 'PKGS=%s\\n' "$(settings get global angle_gl_driver_selection_pkgs)"
-                        printf 'VALUES=%s\\n' "$(settings get global angle_gl_driver_selection_values)"
-                        printf 'LODPROP=%s\\n' "$(getprop debug.angle.feature_overrides_enabled)"
+                        printf 'PKGS=%s\n' "$(settings get global angle_gl_driver_selection_pkgs)"
+                        printf 'VALUES=%s\n' "$(settings get global angle_gl_driver_selection_values)"
+                        printf 'LODPROP=%s\n' "$(getprop debug.angle.feature_overrides_enabled)"
                     """.trimIndent()
                     val (snapshotCode, snapshot) = runShell(snapshotScript)
                     if (snapshotCode != 0) throw IllegalStateException("Não foi possível ler a configuração original: $snapshot")
