@@ -74,6 +74,10 @@ class MainActivity : ComponentActivity() {
                     isApplying = isApplying,
                     onApplyLod = { lod -> applyLod(lod) },
                     onRestoreOriginal = { restoreOriginal() },
+                    onGameMode = { mode -> applyGameMode(mode) },
+                    onFpsControl = { enabled -> applyFpsControl(enabled) },
+                    onAnimations = { enabled -> applyAnimations(enabled) },
+                    onCompileProfile = { compileSpeedProfile() },
                 )
             }
         }
@@ -250,6 +254,116 @@ class MainActivity : ComponentActivity() {
         }.apply { name = "FFGraphics-Apply"; isDaemon = true; start() }
     }
 
+    private fun runOptimization(title: String, script: String) {
+        if (!hasShizukuPermission()) return
+        isApplying = true
+        operationStatus = "$title em execução…"
+        Thread {
+            try {
+                val (code, output) = runShell(script)
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) "$title concluído. ${output.ifBlank { "Comando finalizado sem saída adicional." }}"
+                    else "$title falhou (código $code). ${output.ifBlank { "O Android não forneceu detalhes." }}"
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = "$title: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+        }.apply { name = "FFGraphics-Optimization"; isDaemon = true; start() }
+    }
+
+    private fun applyGameMode(mode: String) {
+        if (mode !in listOf("performance", "standard")) return
+        runOptimization(
+            if (mode == "performance") "Game Mode Performance" else "Game Mode padrão",
+            "cmd game mode $mode com.dts.freefireth"
+        )
+    }
+
+    private fun applyFpsControl(enable: Boolean) {
+        if (!hasShizukuPermission()) return
+        isApplying = true
+        operationStatus = "Configurando intervenção de FPS…"
+        Thread {
+            try {
+                val prefs = getSharedPreferences("optimization_backup", MODE_PRIVATE)
+                if (!prefs.getBoolean("fps_saved", false)) {
+                    val (_, current) = runShell("device_config get game_overlay com.dts.freefireth")
+                    prefs.edit().putString("fps_original", current.trim()).putBoolean("fps_saved", true).apply()
+                }
+                val script = if (enable) {
+                    "device_config put game_overlay com.dts.freefireth 'mode=2,fps=60'"
+                } else {
+                    val original = prefs.getString("fps_original", "null") ?: "null"
+                    if (original.isBlank() || original == "null") {
+                        "device_config delete game_overlay com.dts.freefireth"
+                    } else {
+                        "device_config put game_overlay com.dts.freefireth ${shellQuote(original)}"
+                    }
+                }
+                val (code, output) = runShell(script)
+                val (_, current) = runShell("device_config get game_overlay com.dts.freefireth")
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) {
+                        if (enable) "Intervenção solicitada: alvo de 60 FPS. Valor atual: $current. O suporte depende do Android/OEM."
+                        else "Configuração anterior de FPS restaurada. Valor atual: $current."
+                    } else "Falha no controle de FPS (código $code). ${output.ifBlank { "Sem detalhes do sistema." }}"
+                }
+            } catch (e: Exception) {
+                runOnUiThread { isApplying = false; operationStatus = "Erro no controle de FPS: ${e.message}" }
+            }
+        }.apply { name = "FFGraphics-FPS"; isDaemon = true; start() }
+    }
+
+    private fun applyAnimations(enable: Boolean) {
+        if (!hasShizukuPermission()) return
+        isApplying = true
+        operationStatus = if (enable) "Salvando animações originais e aplicando 0,5x…" else "Restaurando animações originais…"
+        Thread {
+            try {
+                val prefs = getSharedPreferences("optimization_backup", MODE_PRIVATE)
+                val keys = listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+                if (!prefs.getBoolean("animations_saved", false)) {
+                    val editor = prefs.edit()
+                    keys.forEach { key ->
+                        val (_, value) = runShell("settings get global $key")
+                        editor.putString("animation_$key", value.trim())
+                    }
+                    editor.putBoolean("animations_saved", true).apply()
+                }
+                val script = buildString {
+                    appendLine("set -e")
+                    keys.forEach { key ->
+                        val value = if (enable) "0.5" else (prefs.getString("animation_$key", "1.0") ?: "1.0")
+                        if (value == "null" || value.isBlank()) appendLine("settings delete global $key")
+                        else appendLine("settings put global $key ${shellQuote(value)}")
+                    }
+                }
+                val (code, output) = runShell(script)
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) {
+                        if (enable) "Animações ajustadas para 0,5x. Isso deixa a interface mais ágil, mas não aumenta diretamente o FPS do jogo."
+                        else "Valores originais das animações restaurados."
+                    } else "Falha nas animações (código $code). ${output.ifBlank { "Sem detalhes do sistema." }}"
+                }
+            } catch (e: Exception) {
+                runOnUiThread { isApplying = false; operationStatus = "Erro nas animações: ${e.message}" }
+            }
+        }.apply { name = "FFGraphics-Animations"; isDaemon = true; start() }
+    }
+
+    private fun compileSpeedProfile() {
+        runOptimization(
+            "Compilação speed-profile",
+            "cmd package compile -m speed-profile -f com.dts.freefireth"
+        )
+    }
+
     private fun hasShizukuPermission(): Boolean {
         return try {
             if (Shizuku.pingBinder() &&
@@ -343,6 +457,10 @@ private fun GraphicsControlScreen(
     isApplying: Boolean,
     onApplyLod: (Int) -> Unit,
     onRestoreOriginal: () -> Unit,
+    onGameMode: (String) -> Unit,
+    onFpsControl: (Boolean) -> Unit,
+    onAnimations: (Boolean) -> Unit,
+    onCompileProfile: () -> Unit,
 ) {
     val destinations = listOf(
         "Início",
@@ -428,6 +546,10 @@ private fun GraphicsControlScreen(
                         shizukuStatus, shizukuGranted, onRequestShizukuPermission,
                         operationStatus, isApplying, onApplyLod, onRestoreOriginal
                     )
+                    "Game Mode" -> GameModeScreen(operationStatus, isApplying, onGameMode)
+                    "FPS Control" -> FpsControlScreen(operationStatus, isApplying, onFpsControl)
+                    "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
+                    "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
                     else -> PlannedOptimizationPage(title = selectedPage)
                 }
             }
@@ -487,22 +609,80 @@ private fun HomeDashboard(
 }
 
 @Composable
-private fun PlannedOptimizationPage(title: String) {
+private fun OptimizationScaffold(title: String, description: String, status: String, busy: Boolean, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(title.uppercase(), color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                Text("Seção em preparação", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                Text(
-                    "Esta opção está no menu, mas ainda não executa comandos. Primeiro serão validados o suporte do Android, o comportamento no Galaxy A25 e um procedimento seguro de restauração.",
-                    color = Muted, fontSize = 13.sp
-                )
-                Text("Nenhuma alteração será aplicada ao aparelho por esta tela.", color = Color(0xFFFFC857), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(description, color = Muted, fontSize = 13.sp)
+                content()
             }
         }
+        Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(14.dp)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(if (busy) "EXECUTANDO" else "STATUS", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(status, color = Color.White, fontSize = 12.sp)
+            }
+        }
+        Text("Os comandos são executados pelo Shizuku. Confira o resultado antes de abrir o jogo.", color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun ActionButton(text: String, enabled: Boolean, onClick: () -> Unit, secondary: Boolean = false) {
+    if (secondary) {
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(text) }
+    } else {
+        Button(
+            onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF07130D))
+        ) { Text(text, fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
+private fun GameModeScreen(status: String, busy: Boolean, onApply: (String) -> Unit) {
+    OptimizationScaffold(
+        "Game Mode", "Solicita ao Android o modo de desempenho para o Free Fire. O fabricante pode ignorar ou não oferecer suporte a esse modo.",
+        status, busy
+    ) {
+        ActionButton("ATIVAR PERFORMANCE", !busy, { onApply("performance") })
+        ActionButton("VOLTAR AO PADRÃO", !busy, { onApply("standard") }, true)
+    }
+}
+
+@Composable
+private fun FpsControlScreen(status: String, busy: Boolean, onApply: (Boolean) -> Unit) {
+    OptimizationScaffold(
+        "FPS Control", "Solicita uma intervenção experimental com alvo de 60 FPS pelo Game Mode do Android. Não desbloqueia FPS e pode não ser suportada pelo fabricante.",
+        status, busy
+    ) {
+        ActionButton("SOLICITAR ALVO DE 60 FPS", !busy, { onApply(true) })
+        ActionButton("RESTAURAR CONFIGURAÇÃO ANTERIOR", !busy, { onApply(false) }, true)
+    }
+}
+
+@Composable
+private fun SpeedProfileScreen(status: String, busy: Boolean, onCompile: () -> Unit) {
+    OptimizationScaffold(
+        "Speed Profile", "Solicita ao gerenciador de pacotes uma compilação baseada no perfil de uso. Pode melhorar a execução de código, mas não garante aumento de FPS. A compilação não tem reversão exata para o estado anterior.",
+        status, busy
+    ) {
+        ActionButton("COMPILAR FREE FIRE", !busy, onCompile)
+    }
+}
+
+@Composable
+private fun AnimationsScreen(status: String, busy: Boolean, onApply: (Boolean) -> Unit) {
+    OptimizationScaffold(
+        "Animações do sistema", "Ajusta as três escalas globais de animação para 0,5x. Isso afeta a interface do Android, não o renderizador do Free Fire. Os valores anteriores são salvos para restauração.",
+        status, busy
+    ) {
+        ActionButton("APLICAR 0,5X", !busy, { onApply(true) })
+        ActionButton("RESTAURAR VALORES ORIGINAIS", !busy, { onApply(false) }, true)
     }
 }
 
