@@ -71,7 +71,8 @@ class MainActivity : ComponentActivity() {
                     onRequestShizukuPermission = { requestShizukuPermission() },
                     operationStatus = operationStatus,
                     isApplying = isApplying,
-                    onApplyLod = { lod -> applyLod(lod) }
+                    onApplyLod = { lod -> applyLod(lod) },
+                    onRestoreOriginal = { restoreOriginal() }
                 )
             }
         }
@@ -139,29 +140,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun runShell(script: String): Pair<Int, String> {
+        val process = Shizuku.newProcess(arrayOf("sh", "-c", script), null, null)
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        val exitCode = process.waitFor()
+        process.destroy()
+        return exitCode to output
+    }
+
     private fun applyLod(lod: Int) {
         if (lod !in 2..4) return
-
-        try {
-            if (!Shizuku.pingBinder() ||
-                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED
-            ) {
-                operationStatus = "Shizuku não está conectado ou autorizado. Verifique a permissão."
-                refreshShizukuStatus()
-                return
-            }
-        } catch (exception: Exception) {
-            operationStatus = "Não foi possível validar o Shizuku: ${exception.message ?: "erro desconhecido"}"
-            return
-        }
+        if (!hasShizukuPermission()) return
 
         isApplying = true
-        operationStatus = "Aplicando LOD $lod ao Free Fire…"
+        operationStatus = "Salvando configuração original e aplicando LOD $lod…"
 
         Thread {
-            var process: Process? = null
             try {
-                val script = """
+                val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
+                if (!prefs.getBoolean("original_saved", false)) {
+                    val snapshotScript = """
+                        printf 'PKGS=%s\\n' "$(settings get global angle_gl_driver_selection_pkgs)"
+                        printf 'VALUES=%s\\n' "$(settings get global angle_gl_driver_selection_values)"
+                        printf 'LODPROP=%s\\n' "$(getprop debug.angle.feature_overrides_enabled)"
+                    """.trimIndent()
+                    val (snapshotCode, snapshot) = runShell(snapshotScript)
+                    if (snapshotCode != 0) throw IllegalStateException("Não foi possível ler a configuração original: $snapshot")
+                    val values = snapshot.lines().associate {
+                        val split = it.split("=", limit = 2)
+                        split[0] to split.getOrElse(1) { "" }
+                    }
+                    if (!values.containsKey("PKGS") || !values.containsKey("VALUES") || !values.containsKey("LODPROP")) {
+                        throw IllegalStateException("Não foi possível guardar todos os valores originais.")
+                    }
+                    prefs.edit()
+                        .putString("original_pkgs", values["PKGS"])
+                        .putString("original_values", values["VALUES"])
+                        .putString("original_lodprop", values["LODPROP"])
+                        .putBoolean("original_saved", true)
+                        .apply()
+                }
+
+                val (exitCode, output) = runShell("""
                     set -e
                     settings put global angle_gl_driver_selection_pkgs com.dts.freefireth
                     settings put global angle_gl_driver_selection_values angle
@@ -170,37 +190,85 @@ class MainActivity : ComponentActivity() {
                     test "$(settings get global angle_gl_driver_selection_values)" = "angle"
                     test "$(getprop debug.angle.feature_overrides_enabled)" = "forceTextureLodOffset$lod"
                     echo "OK: LOD $lod"
-                """.trimIndent()
-
-                process = Shizuku.newProcess(arrayOf("sh", "-c", script), null, null)
-                val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-                val exitCode = process.waitFor()
+                """.trimIndent())
 
                 runOnUiThread {
                     isApplying = false
                     operationStatus = if (exitCode == 0 && output.contains("OK: LOD $lod")) {
-                        "LOD $lod aplicado e verificado para com.dts.freefireth. Feche e abra o Free Fire para testar."
+                        "LOD $lod aplicado e verificado. A configuração original foi salva para restauração."
                     } else {
-                        "Falha ao aplicar LOD $lod (código $exitCode). ${output.ifBlank { "Sem detalhes retornados pelo sistema." }}"
+                        "Falha ao aplicar LOD $lod (código $exitCode). ${output.ifBlank { "Sem detalhes do sistema." }}"
                     }
                 }
             } catch (exception: Exception) {
                 runOnUiThread {
                     isApplying = false
-                    operationStatus = "Erro ao executar pelo Shizuku: ${exception.message ?: exception.javaClass.simpleName}"
-                }
-            } finally {
-                try {
-                    process?.destroy()
-                } catch (_: Exception) {
+                    operationStatus = "Erro ao aplicar LOD: ${exception.message ?: exception.javaClass.simpleName}"
                 }
             }
-        }.apply {
-            name = "FFGraphics-Shizuku"
-            isDaemon = true
-            start()
+        }.apply { name = "FFGraphics-Apply"; isDaemon = true; start() }
+    }
+
+    private fun hasShizukuPermission(): Boolean {
+        return try {
+            if (Shizuku.pingBinder() &&
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            ) true else {
+                operationStatus = "Shizuku não está conectado ou autorizado. Verifique a permissão."
+                refreshShizukuStatus()
+                false
+            }
+        } catch (exception: Exception) {
+            operationStatus = "Não foi possível validar o Shizuku: ${exception.message ?: "erro desconhecido"}"
+            false
         }
     }
+
+    private fun restoreOriginal() {
+        if (!hasShizukuPermission()) return
+        val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
+        if (!prefs.getBoolean("original_saved", false)) {
+            operationStatus = "Nenhum backup original foi salvo. Aplique um perfil antes de restaurar."
+            return
+        }
+
+        isApplying = true
+        operationStatus = "Restaurando os valores originais do Android…"
+        Thread {
+            try {
+                val pkgs = prefs.getString("original_pkgs", "null") ?: "null"
+                val values = prefs.getString("original_values", "null") ?: "null"
+                val lodProp = prefs.getString("original_lodprop", "") ?: ""
+                fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
+
+                val script = buildString {
+                    appendLine("set -e")
+                    if (pkgs == "null") appendLine("settings delete global angle_gl_driver_selection_pkgs")
+                    else appendLine("settings put global angle_gl_driver_selection_pkgs ${quote(pkgs)}")
+                    if (values == "null") appendLine("settings delete global angle_gl_driver_selection_values")
+                    else appendLine("settings put global angle_gl_driver_selection_values ${quote(values)}")
+                    appendLine("setprop debug.angle.feature_overrides_enabled ${quote(lodProp)}")
+                    appendLine("echo RESTORE_OK")
+                }
+                val (exitCode, output) = runShell(script)
+                runOnUiThread {
+                    isApplying = false
+                    if (exitCode == 0 && output.contains("RESTORE_OK")) {
+                        prefs.edit().clear().apply()
+                        operationStatus = "Configurações originais restauradas. O backup foi limpo."
+                    } else {
+                        operationStatus = "Falha ao restaurar (código $exitCode). ${output.ifBlank { "Sem detalhes do sistema." }}"
+                    }
+                }
+            } catch (exception: Exception) {
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = "Erro ao restaurar: ${exception.message ?: exception.javaClass.simpleName}"
+                }
+            }
+        }.apply { name = "FFGraphics-Restore"; isDaemon = true; start() }
+    }
+
 }
 
 @Composable
@@ -210,7 +278,8 @@ private fun GraphicsControlScreen(
     onRequestShizukuPermission: () -> Unit,
     operationStatus: String,
     isApplying: Boolean,
-    onApplyLod: (Int) -> Unit
+    onApplyLod: (Int) -> Unit,
+    onRestoreOriginal: () -> Unit
 ) {
     var selectedLod by remember { mutableIntStateOf(3) }
     var showInfo by remember { mutableStateOf(false) }
@@ -414,14 +483,11 @@ private fun GraphicsControlScreen(
             }
 
             OutlinedButton(
-                onClick = {
-                    selectedLod = 3
-                    onApplyLod(3)
-                },
+                onClick = onRestoreOriginal,
                 enabled = shizukuGranted && !isApplying,
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
-                Text("RESTAURAR PADRÃO (LOD 3)")
+                Text("RESTAURAR CONFIGURAÇÃO ORIGINAL")
             }
 
             Card(
@@ -452,7 +518,7 @@ private fun GraphicsControlScreen(
             text = {
                 Text(
                     "Com Shizuku autorizado, o app configura o driver ANGLE para o pacote do Free Fire e aplica o perfil Texture LOD selecionado. " +
-                    "Depois de aplicar, feche e abra o jogo para testar. O perfil padrão do botão de restauração é LOD 3."
+                    "O app salva os valores anteriores antes da primeira alteração. Restaurar recupera esses valores, em vez de aplicar um LOD fixo."
                 )
             },
             confirmButton = {
