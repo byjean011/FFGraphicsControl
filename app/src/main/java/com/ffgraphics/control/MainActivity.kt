@@ -81,7 +81,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshShizukuStatus()
-        refreshCompatibilityStatus()
     }
 
     override fun onDestroy() {
@@ -168,7 +167,7 @@ class MainActivity : ComponentActivity() {
         "'" + value.replace("'", "'\\''") + "'"
 
     private fun applyLod(lod: Int) {
-        if (lod !in 2..4) return
+        if (lod !in 1..4) return
         if (!hasShizukuPermission()) return
 
         isApplying = true
@@ -389,7 +388,7 @@ private fun GraphicsControlScreen(
                     Text("PERFIS RÁPIDOS", color = Color.White, fontWeight = FontWeight.Bold)
                     Text("Atalhos experimentais para os níveis LOD.", color = Muted, fontSize = 11.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Desempenho" to 4, "Equilibrado" to 3, "Qualidade" to 2).forEach { (name, lod) ->
+                        listOf("LOD 1" to 1, "LOD 2" to 2, "LOD 3" to 3, "LOD 4" to 4).forEach { (name, lod) ->
                             OutlinedButton(onClick = { selectedLod = lod }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) {
                                 Text(name, fontSize = 9.sp)
                             }
@@ -421,7 +420,7 @@ private fun GraphicsControlScreen(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        (2..4).forEach { lod ->
+                        (1..4).forEach { lod ->
                             val selected = selectedLod == lod
 
                             Column(
