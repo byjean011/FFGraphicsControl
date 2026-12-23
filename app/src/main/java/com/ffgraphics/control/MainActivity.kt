@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
 
     private var shizukuStatus by mutableStateOf("Verificando serviço Shizuku…")
     private var shizukuGranted by mutableStateOf(false)
+    private var operationStatus by mutableStateOf("Nenhuma configuração foi aplicada.")
+    private var isApplying by mutableStateOf(false)
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -66,7 +68,10 @@ class MainActivity : ComponentActivity() {
                 GraphicsControlScreen(
                     shizukuStatus = shizukuStatus,
                     shizukuGranted = shizukuGranted,
-                    onRequestShizukuPermission = { requestShizukuPermission() }
+                    onRequestShizukuPermission = { requestShizukuPermission() },
+                    operationStatus = operationStatus,
+                    isApplying = isApplying,
+                    onApplyLod = { lod -> applyLod(lod) }
                 )
             }
         }
@@ -133,18 +138,81 @@ class MainActivity : ComponentActivity() {
             shizukuStatus = "Falha ao solicitar autorização: ${exception.message ?: "erro desconhecido"}"
         }
     }
+
+    private fun applyLod(lod: Int) {
+        if (lod !in 2..4) return
+
+        try {
+            if (!Shizuku.pingBinder() ||
+                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED
+            ) {
+                operationStatus = "Shizuku não está conectado ou autorizado. Verifique a permissão."
+                refreshShizukuStatus()
+                return
+            }
+        } catch (exception: Exception) {
+            operationStatus = "Não foi possível validar o Shizuku: ${exception.message ?: "erro desconhecido"}"
+            return
+        }
+
+        isApplying = true
+        operationStatus = "Aplicando LOD $lod ao Free Fire…"
+
+        Thread {
+            var process: Process? = null
+            try {
+                val script = """
+                    set -e
+                    settings put global angle_gl_driver_selection_pkgs com.dts.freefireth
+                    settings put global angle_gl_driver_selection_values angle
+                    setprop debug.angle.feature_overrides_enabled forceTextureLodOffset$lod
+                    test "$(settings get global angle_gl_driver_selection_pkgs)" = "com.dts.freefireth"
+                    test "$(settings get global angle_gl_driver_selection_values)" = "angle"
+                    test "$(getprop debug.angle.feature_overrides_enabled)" = "forceTextureLodOffset$lod"
+                    echo "OK: LOD $lod"
+                """.trimIndent()
+
+                process = Shizuku.newProcess(arrayOf("sh", "-c", script), null, null)
+                val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+                val exitCode = process.waitFor()
+
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (exitCode == 0 && output.contains("OK: LOD $lod")) {
+                        "LOD $lod aplicado e verificado para com.dts.freefireth. Feche e abra o Free Fire para testar."
+                    } else {
+                        "Falha ao aplicar LOD $lod (código $exitCode). ${output.ifBlank { "Sem detalhes retornados pelo sistema." }}"
+                    }
+                }
+            } catch (exception: Exception) {
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = "Erro ao executar pelo Shizuku: ${exception.message ?: exception.javaClass.simpleName}"
+                }
+            } finally {
+                try {
+                    process?.destroy()
+                } catch (_: Exception) {
+                }
+            }
+        }.apply {
+            name = "FFGraphics-Shizuku"
+            isDaemon = true
+            start()
+        }
+    }
 }
 
 @Composable
 private fun GraphicsControlScreen(
     shizukuStatus: String,
     shizukuGranted: Boolean,
-    onRequestShizukuPermission: () -> Unit
+    onRequestShizukuPermission: () -> Unit,
+    operationStatus: String,
+    isApplying: Boolean,
+    onApplyLod: (Int) -> Unit
 ) {
     var selectedLod by remember { mutableIntStateOf(3) }
-    var status by remember {
-        mutableStateOf("Nenhuma configuração foi aplicada.")
-    }
     var showInfo by remember { mutableStateOf(false) }
 
     Surface(
@@ -330,13 +398,8 @@ private fun GraphicsControlScreen(
             }
 
             Button(
-                onClick = {
-                    status = if (shizukuGranted) {
-                        "Shizuku autorizado. Os controles de aplicação ainda estão em desenvolvimento; nenhuma alteração foi aplicada."
-                    } else {
-                        "Conecte e autorize o Shizuku antes de continuar."
-                    }
-                },
+                onClick = { onApplyLod(selectedLod) },
+                enabled = shizukuGranted && !isApplying,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Accent,
@@ -345,7 +408,7 @@ private fun GraphicsControlScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Text(
-                    "APLICAR CONFIGURAÇÃO",
+                    if (isApplying) "APLICANDO…" else "APLICAR CONFIGURAÇÃO",
                     fontWeight = FontWeight.ExtraBold
                 )
             }
@@ -353,11 +416,12 @@ private fun GraphicsControlScreen(
             OutlinedButton(
                 onClick = {
                     selectedLod = 3
-                    status = "Seleção visual restaurada para LOD 3."
+                    onApplyLod(3)
                 },
+                enabled = shizukuGranted && !isApplying,
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
-                Text("RESTAURAR SELEÇÃO PADRÃO")
+                Text("RESTAURAR PADRÃO (LOD 3)")
             }
 
             Card(
@@ -365,7 +429,7 @@ private fun GraphicsControlScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Text(
-                    status,
+                    operationStatus,
                     color = Muted,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(14.dp)
@@ -387,8 +451,8 @@ private fun GraphicsControlScreen(
             title = { Text("Autorização Shizuku") },
             text = {
                 Text(
-                    "O FF Graphics Control verifica se o serviço Shizuku está ativo e solicita autorização pelo próprio Android. " +
-                    "A autorização ainda não aplica configurações gráficas; essa função será implementada separadamente."
+                    "Com Shizuku autorizado, o app configura o driver ANGLE para o pacote do Free Fire e aplica o perfil Texture LOD selecionado. " +
+                    "Depois de aplicar, feche e abra o jogo para testar. O perfil padrão do botão de restauração é LOD 3."
                 )
             },
             confirmButton = {
