@@ -416,6 +416,20 @@ private fun GraphicsControlScreen(
                 }
             }
 
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("PERFIS RÁPIDOS", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Atalhos experimentais para os níveis LOD.", color = Muted, fontSize = 11.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Desempenho" to 4, "Equilibrado" to 3, "Qualidade" to 2).forEach { (name, lod) ->
+                            OutlinedButton(onClick = { selectedLod = lod }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) {
+                                Text(name, fontSize = 9.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = Panel),
                 shape = RoundedCornerShape(18.dp)
