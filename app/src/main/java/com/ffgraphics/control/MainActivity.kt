@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
                     onGameMode = { mode -> applyGameMode(mode) },
                     onAnimations = { enabled -> applyAnimations(enabled) },
                     onCompileProfile = { compileSpeedProfile() },
+                    onApplyDns = { host -> applyPrivateDns(host) },
+                    onRestoreDns = { restorePrivateDns() },
                 )
             }
         }
@@ -320,6 +322,78 @@ class MainActivity : ComponentActivity() {
         }.apply { name = "FFGraphics-Animations"; isDaemon = true; start() }
     }
 
+    private fun applyPrivateDns(host: String) {
+        if (!hasShizukuPermission()) return
+        val normalized = host.trim().lowercase()
+        if (normalized.isBlank() || normalized.length > 253 ||
+            !normalized.matches(Regex("^[a-z0-9.-]+$")) || normalized.startsWith(".") ||
+            normalized.endsWith(".") || normalized.contains("..")) {
+            operationStatus = "Hostname DNS inválido. Informe um domínio, não um endereço IP ou URL."
+            return
+        }
+        val prefs = getSharedPreferences("dns_backup", MODE_PRIVATE)
+        if (!prefs.getBoolean("saved", false)) {
+            isApplying = true
+            operationStatus = "Salvando a configuração DNS anterior…"
+            Thread {
+                try {
+                    val (_, mode) = runShell("settings get global private_dns_mode")
+                    val (_, specifier) = runShell("settings get global private_dns_specifier")
+                    prefs.edit().putString("mode", mode.trim()).putString("specifier", specifier.trim()).putBoolean("saved", true).apply()
+                    runOnUiThread { isApplying = false; applyDnsCommand(normalized) }
+                } catch (e: Exception) {
+                    runOnUiThread { isApplying = false; operationStatus = "Não foi possível salvar o DNS anterior: ${e.message}" }
+                }
+            }.apply { name = "Massinha-DNS-Backup"; isDaemon = true; start() }
+        } else applyDnsCommand(normalized)
+    }
+
+    private fun applyDnsCommand(host: String) {
+        runOptimization(
+            "DNS privado ($host)",
+            """
+                set -e
+                settings put global private_dns_mode hostname
+                settings put global private_dns_specifier ${shellQuote(host)}
+                MODE=$(settings get global private_dns_mode)
+                HOST=$(settings get global private_dns_specifier)
+                echo "Modo lido: [$MODE]"
+                echo "Servidor lido: [$HOST]"
+                [ "$MODE" = "hostname" ] && [ "$HOST" = ${shellQuote(host)} ]
+                echo "DNS privado configurado. A conectividade depende da rede e do provedor."
+            """.trimIndent()
+        )
+    }
+
+    private fun restorePrivateDns() {
+        if (!hasShizukuPermission()) return
+        isApplying = true
+        operationStatus = "Restaurando a configuração DNS anterior…"
+        Thread {
+            try {
+                val prefs = getSharedPreferences("dns_backup", MODE_PRIVATE)
+                val mode = prefs.getString("mode", "opportunistic") ?: "opportunistic"
+                val specifier = prefs.getString("specifier", "null") ?: "null"
+                val script = buildString {
+                    appendLine("set -e")
+                    if (mode == "null" || mode.isBlank()) appendLine("settings delete global private_dns_mode")
+                    else appendLine("settings put global private_dns_mode ${shellQuote(mode)}")
+                    if (specifier == "null" || specifier.isBlank()) appendLine("settings delete global private_dns_specifier")
+                    else appendLine("settings put global private_dns_specifier ${shellQuote(specifier)}")
+                    appendLine("echo \\"Modo restaurado: [$(settings get global private_dns_mode)]\\"")
+                    appendLine("echo \\"Servidor restaurado: [$(settings get global private_dns_specifier)]\\"")
+                }
+                val (code, output) = runShell(script)
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = if (code == 0) "Configuração DNS anterior restaurada. $output" else "Falha ao restaurar DNS (código $code). $output"
+                }
+            } catch (e: Exception) {
+                runOnUiThread { isApplying = false; operationStatus = "Erro ao restaurar DNS: ${e.message}" }
+            }
+        }.apply { name = "Massinha-DNS-Restore"; isDaemon = true; start() }
+    }
+
     private fun compileSpeedProfile() {
         runOptimization(
             "Compilação speed-profile",
@@ -423,13 +497,16 @@ private fun GraphicsControlScreen(
     onGameMode: (String) -> Unit,
     onAnimations: (Boolean) -> Unit,
     onCompileProfile: () -> Unit,
+    onApplyDns: (String) -> Unit,
+    onRestoreDns: () -> Unit,
 ) {
     val destinations = listOf(
         "Início",
         "ANGLE / Texture LOD",
         "Game Mode",
         "Speed Profile",
-        "Animações do sistema"
+        "Animações do sistema",
+        "DNS"
     )
     var selectedPage by remember { mutableStateOf("Início") }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -510,6 +587,7 @@ private fun GraphicsControlScreen(
                     "Game Mode" -> GameModeScreen(operationStatus, isApplying, onGameMode)
                     "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
                     "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
+                    "DNS" -> DnsScreen(operationStatus, isApplying, onApplyDns, onRestoreDns)
                 }
             }
         }
@@ -624,6 +702,37 @@ private fun SpeedProfileScreen(status: String, busy: Boolean, onCompile: () -> U
 }
 
 @Composable
+private fun DnsScreen(status: String, busy: Boolean, onApply: (String) -> Unit, onRestore: () -> Unit) {
+    var customHost by remember { mutableStateOf("") }
+    OptimizationScaffold(
+        "DNS privado",
+        "Configure DNS sobre TLS no Android. Pode melhorar a resolução de domínios e privacidade, mas não garante redução de ping ou aumento de FPS. Requer Shizuku autorizado.",
+        status, busy
+    ) {
+        Text("PROVEDORES", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        ActionButton("CLOUDFLARE • one.one.one.one", !busy, { onApply("one.one.one.one") })
+        ActionButton("GOOGLE • dns.google", !busy, { onApply("dns.google") })
+        ActionButton("QUAD9 • dns.quad9.net", !busy, { onApply("dns.quad9.net") })
+        Divider(color = Color(0xFF343434))
+        Text("DNS PERSONALIZADO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        OutlinedTextField(
+            value = customHost,
+            onValueChange = { customHost = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Hostname do provedor") },
+            placeholder = { Text("Ex.: dns.exemplo.com") },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Accent, focusedLabelColor = Accent, cursorColor = Accent,
+                focusedTextColor = Color.White, unfocusedTextColor = Color.White
+            )
+        )
+        ActionButton("APLICAR DNS PERSONALIZADO", !busy && customHost.isNotBlank(), { onApply(customHost) })
+        ActionButton("RESTAURAR DNS ANTERIOR", !busy, onRestore, true)
+        Text("A configuração é global e pode afetar Wi‑Fi e dados móveis. Se houver falha de conexão, restaure o DNS anterior.", color = Muted, fontSize = 11.sp)
+    }
+}
+
 private fun AnimationsScreen(status: String, busy: Boolean, onApply: (Boolean) -> Unit) {
     OptimizationScaffold(
         "Animações do sistema", "Ajusta as três escalas globais de animação para 0,5x. Isso afeta a interface do Android, não o renderizador do Free Fire. Os valores anteriores são salvos para restauração.",
