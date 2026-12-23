@@ -187,30 +187,6 @@ class MainActivity : ComponentActivity() {
 
         Thread {
             try {
-                val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
-                if (!prefs.getBoolean("original_saved", false)) {
-                    val snapshotScript = """
-                        printf 'PKGS=%s\n' "$(settings get global angle_gl_driver_selection_pkgs)"
-                        printf 'VALUES=%s\n' "$(settings get global angle_gl_driver_selection_values)"
-                        printf 'LODPROP=%s\n' "$(getprop debug.angle.feature_overrides_enabled)"
-                    """.trimIndent()
-                    val (snapshotCode, snapshot) = runShell(snapshotScript)
-                    if (snapshotCode != 0) throw IllegalStateException("Não foi possível ler a configuração original: $snapshot")
-                    val values = snapshot.lines().associate {
-                        val split = it.split("=", limit = 2)
-                        split[0] to split.getOrElse(1) { "" }
-                    }
-                    if (!values.containsKey("PKGS") || !values.containsKey("VALUES") || !values.containsKey("LODPROP")) {
-                        throw IllegalStateException("Não foi possível guardar todos os valores originais.")
-                    }
-                    prefs.edit()
-                        .putString("original_pkgs", values["PKGS"])
-                        .putString("original_values", values["VALUES"])
-                        .putString("original_lodprop", values["LODPROP"])
-                        .putBoolean("original_saved", true)
-                        .apply()
-                }
-
                 val (exitCode, output) = runShell("""
                     set -e
                     settings put global angle_gl_driver_selection_pkgs com.dts.freefireth
@@ -256,47 +232,86 @@ class MainActivity : ComponentActivity() {
 
     private fun restoreOriginal() {
         if (!hasShizukuPermission()) return
-        val prefs = getSharedPreferences("graphics_backup", MODE_PRIVATE)
-        if (!prefs.getBoolean("original_saved", false)) {
-            operationStatus = "Nenhum backup original foi salvo. Aplique um perfil antes de restaurar."
-            return
-        }
 
         isApplying = true
-        operationStatus = "Restaurando os valores originais do Android…"
+        operationStatus = "Desativando ANGLE e removendo o ajuste LOD do Free Fire…"
         Thread {
             try {
-                val pkgs = prefs.getString("original_pkgs", "null") ?: "null"
-                val values = prefs.getString("original_values", "null") ?: "null"
-                val lodProp = prefs.getString("original_lodprop", "") ?: ""
-                fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
+                val script = """
+                    set -e
 
-                val script = buildString {
-                    appendLine("set -e")
-                    if (pkgs == "null") appendLine("settings delete global angle_gl_driver_selection_pkgs")
-                    else appendLine("settings put global angle_gl_driver_selection_pkgs ${quote(pkgs)}")
-                    if (values == "null") appendLine("settings delete global angle_gl_driver_selection_values")
-                    else appendLine("settings put global angle_gl_driver_selection_values ${quote(values)}")
-                    appendLine("setprop debug.angle.feature_overrides_enabled ${quote(lodProp)}")
-                    appendLine("echo RESTORE_OK")
-                }
+                    # Remove somente o pacote do Free Fire das listas de seleção ANGLE,
+                    # preservando configurações de outros aplicativos.
+                    PKGS="$(settings get global angle_gl_driver_selection_pkgs)"
+                    VALUES="$(settings get global angle_gl_driver_selection_values)"
+
+                    if [ "$PKGS" != "null" ] && [ -n "$PKGS" ]; then
+                        NEW_PKGS=""
+                        NEW_VALUES=""
+                        OLD_IFS="$IFS"
+                        IFS=','
+                        set -- $PKGS
+                        PKG_LIST="$*"
+                        IFS="$OLD_IFS"
+
+                        # Percorre os pacotes e mantém o valor de driver correspondente.
+                        OLD_PKGS="$PKGS"
+                        OLD_VALUES="$VALUES"
+                        while [ -n "$OLD_PKGS" ]; do
+                            PKG="${OLD_PKGS%%,*}"
+                            if [ "$OLD_PKGS" = "$PKG" ]; then OLD_PKGS=""; else OLD_PKGS="${OLD_PKGS#*,}"; fi
+
+                            VALUE=""
+                            if [ "$OLD_VALUES" != "null" ] && [ -n "$OLD_VALUES" ]; then
+                                VALUE="${OLD_VALUES%%,*}"
+                                if [ "$OLD_VALUES" = "$VALUE" ]; then OLD_VALUES=""; else OLD_VALUES="${OLD_VALUES#*,}"; fi
+                            fi
+
+                            if [ "$PKG" != "com.dts.freefireth" ]; then
+                                if [ -n "$NEW_PKGS" ]; then NEW_PKGS="$NEW_PKGS,$PKG"; NEW_VALUES="$NEW_VALUES,$VALUE";
+                                else NEW_PKGS="$PKG"; NEW_VALUES="$VALUE"; fi
+                            fi
+                        done
+
+                        if [ -n "$NEW_PKGS" ]; then
+                            settings put global angle_gl_driver_selection_pkgs "$NEW_PKGS"
+                            settings put global angle_gl_driver_selection_values "$NEW_VALUES"
+                        else
+                            settings delete global angle_gl_driver_selection_pkgs
+                            settings delete global angle_gl_driver_selection_values
+                        fi
+                    fi
+
+                    # Limpa o override de Texture LOD criado pelo aplicativo.
+                    setprop debug.angle.feature_overrides_enabled ""
+
+                    # Confirma que o Free Fire não está mais selecionado para ANGLE
+                    # e que não existe override LOD ativo.
+                    FINAL_PKGS="$(settings get global angle_gl_driver_selection_pkgs)"
+                    FINAL_LOD="$(getprop debug.angle.feature_overrides_enabled)"
+                    case ",$FINAL_PKGS," in
+                        *,com.dts.freefireth,*) echo "ERRO: Free Fire ainda aparece na lista ANGLE"; exit 2 ;;
+                    esac
+                    if [ -n "$FINAL_LOD" ]; then echo "ERRO: override LOD ainda ativo: $FINAL_LOD"; exit 3; fi
+                    echo RESTORE_DEFAULT_OK
+                """.trimIndent()
+
                 val (exitCode, output) = runShell(script)
                 runOnUiThread {
                     isApplying = false
-                    if (exitCode == 0 && output.contains("RESTORE_OK")) {
-                        prefs.edit().clear().apply()
-                        operationStatus = "Configurações originais restauradas. O backup foi limpo."
+                    operationStatus = if (exitCode == 0 && output.contains("RESTORE_DEFAULT_OK")) {
+                        "ANGLE desativado para o Free Fire e override LOD limpo. O jogo voltará a usar o driver padrão do Android."
                     } else {
-                        operationStatus = "Falha ao restaurar (código $exitCode). ${output.ifBlank { "Sem detalhes do sistema." }}"
+                        "Não foi possível confirmar a restauração (código $exitCode). ${output.ifBlank { "Sem detalhes do sistema." }}"
                     }
                 }
             } catch (exception: Exception) {
                 runOnUiThread {
                     isApplying = false
-                    operationStatus = "Erro ao restaurar: ${exception.message ?: exception.javaClass.simpleName}"
+                    operationStatus = "Erro ao desativar ANGLE: ${exception.message ?: exception.javaClass.simpleName}"
                 }
             }
-        }.apply { name = "FFGraphics-Restore"; isDaemon = true; start() }
+        }.apply { name = "FFGraphics-RestoreDefault"; isDaemon = true; start() }
     }
 
 }
@@ -544,7 +559,7 @@ private fun GraphicsControlScreen(
                 enabled = shizukuGranted && !isApplying,
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
-                Text("RESTAURAR CONFIGURAÇÃO ORIGINAL")
+                Text("DESATIVAR ANGLE — GRÁFICOS PADRÃO")
             }
 
             Card(
