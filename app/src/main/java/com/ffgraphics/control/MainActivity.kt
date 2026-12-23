@@ -355,11 +355,11 @@ class MainActivity : ComponentActivity() {
                 set -e
                 settings put global private_dns_mode hostname
                 settings put global private_dns_specifier ${shellQuote(host)}
-                MODE=$(settings get global private_dns_mode)
-                HOST=$(settings get global private_dns_specifier)
-                echo "Modo lido: [$MODE]"
-                echo "Servidor lido: [$HOST]"
-                [ "$MODE" = "hostname" ] && [ "$HOST" = ${shellQuote(host)} ]
+                MODE=$\u007b\u0027$\u0027\u007dMODE=$(settings get global private_dns_mode)
+                HOST=$\u007b\u0027$\u0027\u007dHOST=$(settings get global private_dns_specifier)
+                echo "Modo lido: [$\u007b\u0027$\u0027\u007dMODE]"
+                echo "Servidor lido: [$\u007b\u0027$\u0027\u007dHOST]"
+                [ "$\u007b\u0027$\u0027\u007dMODE" = "hostname" ] && [ "$\u007b\u0027$\u0027\u007dHOST" = ${shellQuote(host)} ]
                 echo "DNS privado configurado. A conectividade depende da rede e do provedor."
             """.trimIndent()
         )
@@ -733,6 +733,7 @@ private fun DnsScreen(status: String, busy: Boolean, onApply: (String) -> Unit, 
     }
 }
 
+@Composable
 private fun AnimationsScreen(status: String, busy: Boolean, onApply: (Boolean) -> Unit) {
     OptimizationScaffold(
         "Animações do sistema", "Ajusta as três escalas globais de animação para 0,5x. Isso afeta a interface do Android, não o renderizador do Free Fire. Os valores anteriores são salvos para restauração.",
