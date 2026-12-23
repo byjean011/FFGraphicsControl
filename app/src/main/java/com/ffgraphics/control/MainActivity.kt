@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private var shizukuGranted by mutableStateOf(false)
     private var operationStatus by mutableStateOf("Nenhuma configuração foi aplicada.")
     private var isApplying by mutableStateOf(false)
+    private var compatibilityStatus by mutableStateOf("Aguardando verificação de compatibilidade…")
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     shizukuStatus = "Autorização negada. Você pode tentar novamente."
                 }
+                refreshCompatibilityStatus()
             }
         }
 
@@ -62,12 +64,14 @@ class MainActivity : ComponentActivity() {
         Shizuku.addBinderReceivedListener(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         refreshShizukuStatus()
+        refreshCompatibilityStatus()
 
         setContent {
             FFGraphicsControlTheme {
                 GraphicsControlScreen(
                     shizukuStatus = shizukuStatus,
                     shizukuGranted = shizukuGranted,
+                    compatibilityStatus = compatibilityStatus,
                     onRequestShizukuPermission = { requestShizukuPermission() },
                     operationStatus = operationStatus,
                     isApplying = isApplying,
@@ -81,6 +85,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshShizukuStatus()
+        refreshCompatibilityStatus()
     }
 
     override fun onDestroy() {
@@ -138,6 +143,31 @@ class MainActivity : ComponentActivity() {
         } catch (exception: Exception) {
             shizukuStatus = "Falha ao solicitar autorização: ${exception.message ?: "erro desconhecido"}"
         }
+    }
+
+
+    private fun refreshCompatibilityStatus() {
+        if (!shizukuGranted) {
+            compatibilityStatus = "Conecte e autorize o Shizuku para consultar a ROM."
+            return
+        }
+
+        Thread {
+            try {
+                val (_, output) = runShell("getprop ro.gfx.angle.supported")
+                val value = output.trim().lowercase()
+                val status = when (value) {
+                    "true" -> "ANGLE presente na ROM. O efeito do LOD no Free Fire ainda precisa ser testado."
+                    "false" -> "A ROM informa que não inclui suporte ao ANGLE. Os perfis podem não funcionar."
+                    else -> "A ROM não informa suporte ao ANGLE. Compatibilidade não confirmada."
+                }
+                runOnUiThread { compatibilityStatus = status }
+            } catch (exception: Exception) {
+                runOnUiThread {
+                    compatibilityStatus = "Não foi possível consultar o suporte ao ANGLE: ${exception.message ?: "erro desconhecido"}"
+                }
+            }
+        }.apply { name = "FFGraphics-Compatibility"; isDaemon = true; start() }
     }
 
     private fun runShell(script: String): Pair<Int, String> {
@@ -275,6 +305,7 @@ class MainActivity : ComponentActivity() {
 private fun GraphicsControlScreen(
     shizukuStatus: String,
     shizukuGranted: Boolean,
+    compatibilityStatus: String,
     onRequestShizukuPermission: () -> Unit,
     operationStatus: String,
     isApplying: Boolean,
@@ -357,6 +388,32 @@ private fun GraphicsControlScreen(
                         "com.dts.freefireth",
                         color = Muted,
                         fontSize = 12.sp
+                    )
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Panel),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Text(
+                        "COMPATIBILIDADE",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        compatibilityStatus,
+                        color = Muted,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "Essa leitura verifica apenas se a ROM declara suporte ao ANGLE; não comprova que o driver ou o ajuste LOD esteja ativo no jogo.",
+                        color = Color(0xFF78869A),
+                        fontSize = 10.sp
                     )
                 }
             }
@@ -502,12 +559,28 @@ private fun GraphicsControlScreen(
                 )
             }
 
-            Text(
-                "FF Graphics Control • Integração Shizuku",
-                color = Color(0xFF697588),
-                fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "FF Graphics Control • Integração Shizuku",
+                    color = Color(0xFF697588),
+                    fontSize = 10.sp
+                )
+                Text(
+                    "Criador: Jean",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Instagram: @jeamcarlus",
+                    color = Accent,
+                    fontSize = 12.sp
+                )
+            }
         }
     }
 
