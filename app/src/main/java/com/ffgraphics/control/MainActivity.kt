@@ -550,7 +550,6 @@ private fun GraphicsControlScreen(
                     "FPS Control" -> FpsControlScreen(operationStatus, isApplying, onFpsControl)
                     "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
                     "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
-                    else -> PlannedOptimizationPage(title = selectedPage)
                 }
             }
         }
