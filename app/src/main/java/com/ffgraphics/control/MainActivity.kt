@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
     private var operationStatus by mutableStateOf("Nenhuma configuração foi aplicada.")
     private var isApplying by mutableStateOf(false)
     private var compatibilityStatus by mutableStateOf("Aguardando verificação de compatibilidade…")
+    private var backupAvailable by mutableStateOf(false)
+    private var comparisonStatus by mutableStateOf("Execute a comparação para visualizar os valores.")
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -76,7 +78,11 @@ class MainActivity : ComponentActivity() {
                     operationStatus = operationStatus,
                     isApplying = isApplying,
                     onApplyLod = { lod -> applyLod(lod) },
-                    onRestoreOriginal = { restoreOriginal() }
+                    onRestoreOriginal = { restoreOriginal() },
+                    backupAvailable = backupAvailable,
+                    comparisonStatus = comparisonStatus,
+                    onRestoreBackup = { restoreBackup() },
+                    onCompare = { compareSettings() }
                 )
             }
         }
@@ -86,6 +92,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshShizukuStatus()
         refreshCompatibilityStatus()
+        backupAvailable = getSharedPreferences("graphics_backup", MODE_PRIVATE).getBoolean("exists", false)
     }
 
     override fun onDestroy() {
@@ -381,7 +388,11 @@ private fun GraphicsControlScreen(
     operationStatus: String,
     isApplying: Boolean,
     onApplyLod: (Int) -> Unit,
-    onRestoreOriginal: () -> Unit
+    onRestoreOriginal: () -> Unit,
+    backupAvailable: Boolean,
+    comparisonStatus: String,
+    onRestoreBackup: () -> Unit,
+    onCompare: () -> Unit
 ) {
     var selectedLod by remember { mutableIntStateOf(3) }
     var showInfo by remember { mutableStateOf(false) }
@@ -630,6 +641,20 @@ private fun GraphicsControlScreen(
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Text("DESATIVAR ANGLE — GRÁFICOS PADRÃO")
+            }
+
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("BACKUP E COMPARAÇÃO", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(if (backupAvailable) "Backup original disponível." else "O backup será criado automaticamente antes da primeira aplicação.", color = Muted, fontSize = 11.sp)
+                    OutlinedButton(onClick = onRestoreBackup, enabled = shizukuGranted && backupAvailable && !isApplying, modifier = Modifier.fillMaxWidth()) {
+                        Text("RESTAURAR BACKUP EXATO")
+                    }
+                    OutlinedButton(onClick = onCompare, enabled = shizukuGranted && !isApplying, modifier = Modifier.fillMaxWidth()) {
+                        Text("COMPARAR ANTES / DEPOIS")
+                    }
+                    Text(comparisonStatus, color = Muted, fontSize = 10.sp)
+                }
             }
 
             Card(
