@@ -25,11 +25,11 @@ import rikka.shizuku.Shizuku
 
 private const val SHIZUKU_PERMISSION_REQUEST = 1001
 
-private val Background = Color(0xFF0D1017)
-private val Panel = Color(0xFF171C26)
-private val PanelAlt = Color(0xFF202736)
-private val Accent = Color(0xFF39D98A)
-private val Muted = Color(0xFF9AA6B8)
+private val Background = Color(0xFF080808)
+private val Panel = Color(0xFF141414)
+private val PanelAlt = Color(0xFF202020)
+private val Accent = Color(0xFFE50914)
+private val Muted = Color(0xFFA3A3A3)
 
 class MainActivity : ComponentActivity() {
 
@@ -75,7 +75,6 @@ class MainActivity : ComponentActivity() {
                     onApplyLod = { lod -> applyLod(lod) },
                     onRestoreOriginal = { restoreOriginal() },
                     onGameMode = { mode -> applyGameMode(mode) },
-                    onFpsControl = { enabled -> applyFpsControl(enabled) },
                     onAnimations = { enabled -> applyAnimations(enabled) },
                     onCompileProfile = { compileSpeedProfile() },
                 )
@@ -283,42 +282,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun applyFpsControl(enable: Boolean) {
-        if (!hasShizukuPermission()) return
-        isApplying = true
-        operationStatus = "Configurando intervenção de FPS…"
-        Thread {
-            try {
-                val prefs = getSharedPreferences("optimization_backup", MODE_PRIVATE)
-                if (!prefs.getBoolean("fps_saved", false)) {
-                    val (_, current) = runShell("device_config get game_overlay com.dts.freefireth")
-                    prefs.edit().putString("fps_original", current.trim()).putBoolean("fps_saved", true).apply()
-                }
-                val script = if (enable) {
-                    "device_config put game_overlay com.dts.freefireth 'mode=2,fps=60'"
-                } else {
-                    val original = prefs.getString("fps_original", "null") ?: "null"
-                    if (original.isBlank() || original == "null") {
-                        "device_config delete game_overlay com.dts.freefireth"
-                    } else {
-                        "device_config put game_overlay com.dts.freefireth ${shellQuote(original)}"
-                    }
-                }
-                val (code, output) = runShell(script)
-                val (_, current) = runShell("device_config get game_overlay com.dts.freefireth")
-                runOnUiThread {
-                    isApplying = false
-                    operationStatus = if (code == 0) {
-                        if (enable) "Intervenção solicitada: alvo de 60 FPS. Valor atual: $current. O suporte depende do Android/OEM."
-                        else "Configuração anterior de FPS restaurada. Valor atual: $current."
-                    } else "Falha no controle de FPS (código $code). ${output.ifBlank { "Sem detalhes do sistema." }}"
-                }
-            } catch (e: Exception) {
-                runOnUiThread { isApplying = false; operationStatus = "Erro no controle de FPS: ${e.message}" }
-            }
-        }.apply { name = "FFGraphics-FPS"; isDaemon = true; start() }
-    }
-
     private fun applyAnimations(enable: Boolean) {
         if (!hasShizukuPermission()) return
         isApplying = true
@@ -347,7 +310,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     isApplying = false
                     operationStatus = if (code == 0) {
-                        if (enable) "Animações ajustadas para 0,5x. Isso deixa a interface mais ágil, mas não aumenta diretamente o FPS do jogo."
+                        if (enable) "Animações do sistema ajustadas para 0,5x. Isso deixa a navegação do Android mais ágil."
                         else "Valores originais das animações restaurados."
                     } else "Falha nas animações (código $code). ${output.ifBlank { "Sem detalhes do sistema." }}"
                 }
@@ -458,7 +421,6 @@ private fun GraphicsControlScreen(
     onApplyLod: (Int) -> Unit,
     onRestoreOriginal: () -> Unit,
     onGameMode: (String) -> Unit,
-    onFpsControl: (Boolean) -> Unit,
     onAnimations: (Boolean) -> Unit,
     onCompileProfile: () -> Unit,
 ) {
@@ -466,7 +428,6 @@ private fun GraphicsControlScreen(
         "Início",
         "ANGLE / Texture LOD",
         "Game Mode",
-        "FPS Control",
         "Speed Profile",
         "Animações do sistema"
     )
@@ -482,7 +443,7 @@ private fun GraphicsControlScreen(
                 drawerContentColor = Color.White
             ) {
                 Text(
-                    "FF GRAPHICS CONTROL",
+                    "MASSINHA TRICK",
                     color = Accent,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -547,7 +508,6 @@ private fun GraphicsControlScreen(
                         operationStatus, isApplying, onApplyLod, onRestoreOriginal
                     )
                     "Game Mode" -> GameModeScreen(operationStatus, isApplying, onGameMode)
-                    "FPS Control" -> FpsControlScreen(operationStatus, isApplying, onFpsControl)
                     "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
                     "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
                 }
@@ -568,8 +528,8 @@ private fun HomeDashboard(
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("FF GRAPHICS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("CONTROL", color = Accent, fontSize = 32.sp, fontWeight = FontWeight.Black)
+                Text("MASSINHA", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("TRICK", color = Accent, fontSize = 32.sp, fontWeight = FontWeight.Black)
                 Text(
                     "Controle suas configurações gráficas e ferramentas de otimização do Android em um só lugar.",
                     color = Color.White, fontSize = 14.sp
@@ -582,7 +542,7 @@ private fun HomeDashboard(
         }
         Text("SOBRE O PROJETO", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text(
-            "O FF Graphics Control reúne ajustes destinados ao Free Fire, com foco em controle gráfico, testes de compatibilidade e configurações reversíveis. O aplicativo não promete FPS extra: os resultados dependem do aparelho, da versão do Android e do próprio jogo.",
+            "O Massinha Trick reúne ajustes gráficos para o Free Fire, com foco em perfis Texture LOD e configurações que podem ser restauradas. Os resultados dependem do aparelho, da versão do Android e do próprio jogo.",
             color = Muted, fontSize = 13.sp
         )
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
@@ -593,7 +553,7 @@ private fun HomeDashboard(
                 Button(
                     onClick = onOpenGraphics,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF07130D))
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)
                 ) { Text("ABRIR CONFIGURAÇÕES", fontWeight = FontWeight.Bold) }
             }
         }
@@ -603,7 +563,7 @@ private fun HomeDashboard(
                 Text("Use o botão MENU no topo para abrir o painel lateral e acessar cada seção. As funções ainda em avaliação aparecem identificadas como planejadas.", color = Muted, fontSize = 12.sp)
             }
         }
-        Text("FF Graphics Control • Criado por Jean", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text("Massinha Trick • Criado por Jean", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
@@ -654,20 +614,9 @@ private fun GameModeScreen(status: String, busy: Boolean, onApply: (String) -> U
 }
 
 @Composable
-private fun FpsControlScreen(status: String, busy: Boolean, onApply: (Boolean) -> Unit) {
-    OptimizationScaffold(
-        "FPS Control", "Solicita uma intervenção experimental com alvo de 60 FPS pelo Game Mode do Android. Não desbloqueia FPS e pode não ser suportada pelo fabricante.",
-        status, busy
-    ) {
-        ActionButton("SOLICITAR ALVO DE 60 FPS", !busy, { onApply(true) })
-        ActionButton("RESTAURAR CONFIGURAÇÃO ANTERIOR", !busy, { onApply(false) }, true)
-    }
-}
-
-@Composable
 private fun SpeedProfileScreen(status: String, busy: Boolean, onCompile: () -> Unit) {
     OptimizationScaffold(
-        "Speed Profile", "Solicita ao gerenciador de pacotes uma compilação baseada no perfil de uso. Pode melhorar a execução de código, mas não garante aumento de FPS. A compilação não tem reversão exata para o estado anterior.",
+        "Speed Profile", "Solicita ao Android uma compilação baseada no perfil de uso do Free Fire. Pode otimizar a execução de código, mas o resultado varia e não há reversão exata para o estado anterior.",
         status, busy
     ) {
         ActionButton("COMPILAR FREE FIRE", !busy, onCompile)
@@ -712,14 +661,14 @@ private fun AngleLodScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "FF GRAPHICS",
+                        "MASSINHA",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 2.sp
                     )
                     Text(
-                        "CONTROL",
+                        "TRICK",
                         color = Accent,
                         fontSize = 28.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -922,7 +871,7 @@ private fun AngleLodScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    "FF Graphics Control • Integração Shizuku",
+                    "Massinha Trick • Integração Shizuku",
                     color = Color(0xFF697588),
                     fontSize = 10.sp
                 )
