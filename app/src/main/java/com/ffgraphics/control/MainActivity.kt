@@ -248,12 +248,6 @@ class MainActivity : ComponentActivity() {
                     if [ "$PKGS" != "null" ] && [ -n "$PKGS" ]; then
                         NEW_PKGS=""
                         NEW_VALUES=""
-                        OLD_IFS="$IFS"
-                        IFS=','
-                        set -- $PKGS
-                        PKG_LIST="$*"
-                        IFS="$OLD_IFS"
-
                         # Percorre os pacotes e mantém o valor de driver correspondente.
                         OLD_PKGS="$PKGS"
                         OLD_VALUES="$VALUES"
