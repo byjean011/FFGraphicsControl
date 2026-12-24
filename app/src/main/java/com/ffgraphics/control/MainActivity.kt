@@ -2,7 +2,10 @@ package com.ffgraphics.control
 
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import com.ffgraphics.control.ui.theme.FFGraphicsControlTheme
 import rikka.shizuku.Shizuku
@@ -487,107 +491,84 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun GraphicsControlScreen(
-    shizukuStatus: String,
-    shizukuGranted: Boolean,
+    shizukuStatus: String, shizukuGranted: Boolean,
     onRequestShizukuPermission: () -> Unit,
-    operationStatus: String,
-    isApplying: Boolean,
-    onApplyLod: (Int) -> Unit,
-    onRestoreOriginal: () -> Unit,
-    onGameMode: (String) -> Unit,
-    onAnimations: (Boolean) -> Unit,
-    onCompileProfile: () -> Unit,
-    onApplyDns: (String) -> Unit,
-    onRestoreDns: () -> Unit,
+    operationStatus: String, isApplying: Boolean,
+    onApplyLod: (Int) -> Unit, onRestoreOriginal: () -> Unit,
+    onGameMode: (String) -> Unit, onAnimations: (Boolean) -> Unit,
+    onCompileProfile: () -> Unit, onApplyDns: (String) -> Unit,
+    onRestoreDns: () -> Unit
 ) {
-    val destinations = listOf(
-        "Início",
-        "ANGLE / Texture LOD",
-        "Game Mode",
-        "Speed Profile",
-        "Animações do sistema",
-        "DNS"
-    )
-    var selectedPage by remember { mutableStateOf("Início") }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var selectedTab by remember { mutableStateOf("Início") }
+    var selectedTool by remember { mutableStateOf<String?>(null) }
+    var lastBackPressed by remember { mutableLongStateOf(0L) }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = Panel,
-                drawerContentColor = Color.White
-            ) {
-                Text(
-                    "MASSINHA TRICK",
-                    color = Accent,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(start = 20.dp, top = 28.dp, bottom = 6.dp)
-                )
-                Text(
-                    "Menu de otimizações",
-                    color = Muted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(start = 20.dp, bottom = 18.dp)
-                )
-                destinations.forEach { destination ->
-                    NavigationDrawerItem(
-                        label = { Text(destination, fontWeight = if (selectedPage == destination) FontWeight.Bold else FontWeight.Normal) },
-                        selected = selectedPage == destination,
-                        onClick = {
-                            selectedPage = destination
-                            scope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
-                        colors = NavigationDrawerItemDefaults.colors(
-                            selectedContainerColor = Accent.copy(alpha = 0.16f),
-                            selectedTextColor = Accent,
-                            unselectedTextColor = Color.White
-                        )
-                    )
+    BackHandler {
+        when {
+            selectedTool != null -> selectedTool = null
+            selectedTab != "Início" -> selectedTab = "Início"
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackPressed < 2000L) {
+                    (context as? ComponentActivity)?.finish()
+                } else {
+                    lastBackPressed = now
+                    Toast.makeText(context, "Pressione voltar novamente para sair", Toast.LENGTH_SHORT).show()
                 }
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    "As opções experimentais só serão ativadas após validação no aparelho.",
-                    color = Muted,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
-                )
             }
         }
-    ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = Background) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { scope.launch { drawerState.open() } }) {
-                        Text("☰  MENU", color = Accent, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        selectedPage,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
+    }
+
+    Surface(Modifier.fillMaxSize(), color = Background) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("MASSINHA", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                    Text("TRICK", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Black, lineHeight = 18.sp)
                 }
-                when (selectedPage) {
-                    "Início" -> HomeDashboard(
-                        onOpenMenu = { scope.launch { drawerState.open() } },
-                        onOpenGraphics = { selectedPage = "ANGLE / Texture LOD" }
+                Text(if (shizukuGranted) "● CONECTADO" else "● SHIZUKU", color = if (shizukuGranted) Color(0xFF35C979) else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    selectedTool == "ANGLE / Texture LOD" -> AngleLodScreen(shizukuStatus, shizukuGranted, onRequestShizukuPermission, operationStatus, isApplying, onApplyLod, onRestoreOriginal)
+                    selectedTool == "DNS" -> DnsScreen(operationStatus, isApplying, onApplyDns, onRestoreDns)
+                    selectedTool == "Game Mode" -> GameModeScreen(operationStatus, isApplying, onGameMode)
+                    selectedTool == "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
+                    selectedTool == "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
+                    selectedTool == null -> when (selectedTab) {
+                        "Início" -> HomeDashboard(shizukuGranted, operationStatus, { selectedTab = "Recursos" }, { selectedTab = "Otimizar" })
+                        "Recursos" -> FeatureMenu("RECURSOS", "Ajustes gráficos e de rede.", listOf(
+                            "ANGLE / Texture LOD" to "Driver gráfico e perfis de textura",
+                            "DNS" to "DNS privado e resolução de domínios"
+                        )) { selectedTool = it }
+                        "Otimizar" -> FeatureMenu("OTIMIZAR", "Ferramentas de otimização do sistema.", listOf(
+                            "Game Mode" to "Perfil de desempenho do Android",
+                            "Speed Profile" to "Compilação baseada no uso",
+                            "Animações do sistema" to "Ajuste das animações da interface"
+                        )) { selectedTool = it }
+                        "Status" -> StatusDashboard(shizukuStatus, shizukuGranted, operationStatus, isApplying, onRequestShizukuPermission)
+                        else -> ProfileDashboard()
+                    }
+                }
+            }
+            NavigationBar(containerColor = Color(0xFF171313), contentColor = Color.White, tonalElevation = 0.dp) {
+                listOf("Início", "Recursos", "Otimizar", "Status", "Perfil").forEach { tab ->
+                    val glyph = when (tab) { "Início" -> "⌂"; "Recursos" -> "◈"; "Otimizar" -> "➤"; "Status" -> "▤"; else -> "●" }
+                    NavigationBarItem(
+                        selected = selectedTab == tab && selectedTool == null,
+                        onClick = { selectedTab = tab; selectedTool = null },
+                        icon = { Text(glyph, fontSize = 19.sp, fontWeight = FontWeight.Bold) },
+                        label = { Text(tab, fontSize = 10.sp, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Accent, selectedTextColor = Accent,
+                            indicatorColor = Accent.copy(alpha = 0.13f),
+                            unselectedIconColor = Muted, unselectedTextColor = Muted
+                        )
                     )
-                    "ANGLE / Texture LOD" -> AngleLodScreen(
-                        shizukuStatus, shizukuGranted, onRequestShizukuPermission,
-                        operationStatus, isApplying, onApplyLod, onRestoreOriginal
-                    )
-                    "Game Mode" -> GameModeScreen(operationStatus, isApplying, onGameMode)
-                    "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
-                    "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
-                    "DNS" -> DnsScreen(operationStatus, isApplying, onApplyDns, onRestoreDns)
                 }
             }
         }
@@ -596,52 +577,123 @@ private fun GraphicsControlScreen(
 
 @Composable
 private fun HomeDashboard(
-    onOpenMenu: () -> Unit,
-    onOpenGraphics: () -> Unit
+    shizukuGranted: Boolean, operationStatus: String,
+    onOpenResources: () -> Unit, onOpenOptimize: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("MASSINHA", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("TRICK", color = Accent, fontSize = 32.sp, fontWeight = FontWeight.Black)
-                Text(
-                    "Controle suas configurações gráficas e ferramentas de otimização do Android em um só lugar.",
-                    color = Color.White, fontSize = 14.sp
-                )
-                Text(
-                    "Projeto independente • Android • Integração Shizuku",
-                    color = Muted, fontSize = 11.sp
-                )
+        Card(
+            Modifier.fillMaxWidth().border(1.dp, Accent.copy(alpha = 0.38f), RoundedCornerShape(20.dp)),
+            colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("CENTRAL DE CONTROLE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                Text("OTIMIZAÇÃO\nGRÁFICA", color = Color.White, fontSize = 25.sp, lineHeight = 28.sp, fontWeight = FontWeight.Black)
+                Text("Controle suas configurações e ferramentas de otimização.", color = Muted, fontSize = 13.sp)
+                Button(onClick = onOpenResources, colors = ButtonDefaults.buttonColors(containerColor = Accent), shape = RoundedCornerShape(11.dp)) {
+                    Text("⚙  ABRIR RECURSOS", color = Color.White, fontWeight = FontWeight.Bold)
+                }
             }
         }
-        Text("SOBRE O PROJETO", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "O Massinha Trick reúne ajustes gráficos para o Free Fire, com foco em perfis Texture LOD e configurações que podem ser restauradas. Os resultados dependem do aparelho, da versão do Android e do próprio jogo.",
-            color = Muted, fontSize = 13.sp
-        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickTile("◉", "ANGLE", "Driver", Modifier.weight(1f), onOpenResources)
+            QuickTile("▧", "LOD", "Texturas", Modifier.weight(1f), onOpenResources)
+            QuickTile("◎", "DNS", "Rede", Modifier.weight(1f), onOpenResources)
+        }
+        Text("RECURSOS EM USO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(52.dp).background(Accent.copy(alpha = 0.13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                        Text("▣", color = Accent, fontSize = 26.sp)
+                    }
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text("Game Mode / Shizuku", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(if (shizukuGranted) "Shizuku conectado e autorizado" else "Aguardando autorização", color = Muted, fontSize = 11.sp)
+                    }
+                }
+                Text(operationStatus, color = Muted, fontSize = 10.sp, maxLines = 2)
+                Button(onClick = onOpenOptimize, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
+                    Text("GERENCIAR FERRAMENTAS", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Text("MASSINHA TRICK • ANDROID", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun QuickTile(icon: String, title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
+    Card(modifier.clickable(onClick = onClick).height(92.dp), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+        Column(Modifier.fillMaxSize().padding(7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(icon, color = Accent, fontSize = 20.sp)
+            Text(title, color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(subtitle, color = Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun FeatureMenu(title: String, description: String, items: List<Pair<String, String>>, onSelect: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black)
+        Text(description, color = Muted, fontSize = 13.sp)
+        items.forEach { (name, detail) ->
+            Card(Modifier.fillMaxWidth().clickable { onSelect(name) }, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(15.dp)) {
+                Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(42.dp).background(Accent.copy(alpha = 0.13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                        Text("✦", color = Accent, fontSize = 20.sp)
+                    }
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(detail, color = Muted, fontSize = 11.sp)
+                    }
+                    Text("›", color = Accent, fontSize = 26.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusDashboard(
+    shizukuStatus: String, shizukuGranted: Boolean, operationStatus: String,
+    busy: Boolean, onRequestPermission: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("STATUS DO SISTEMA", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("OTIMIZAÇÃO DISPONÍVEL", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("ANGLE • Texture LOD", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("Seleção do driver ANGLE e perfis LOD, com opção para voltar à seleção padrão do Android.", color = Muted, fontSize = 12.sp)
-                Button(
-                    onClick = onOpenGraphics,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)
-                ) { Text("ABRIR CONFIGURAÇÕES", fontWeight = FontWeight.Bold) }
+                Text("SHIZUKU", color = Accent, fontWeight = FontWeight.Bold)
+                Text(shizukuStatus, color = Color.White, fontSize = 13.sp)
+                ActionButton(if (shizukuGranted) "ATUALIZAR STATUS" else "AUTORIZAR SHIZUKU", !busy, onRequestPermission)
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("COMO NAVEGAR", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("Use o botão MENU no topo para abrir o painel lateral e acessar cada seção. As funções ainda em avaliação aparecem identificadas como planejadas.", color = Muted, fontSize = 12.sp)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("ÚLTIMA OPERAÇÃO", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text(operationStatus, color = Color.White, fontSize = 12.sp)
             }
         }
-        Text("Massinha Trick • Criado por Jean", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun ProfileDashboard() {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("PERFIL", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black)
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("MASSINHA TRICK", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                Text("Painel de ferramentas para configurações do Android e otimizações gráficas.", color = Color.White, fontSize = 13.sp)
+                Divider(color = Color(0xFF393939))
+                Text("Versão 1.0", color = Muted, fontSize = 12.sp)
+                Text("Integração: Shizuku", color = Muted, fontSize = 12.sp)
+                Text("Desenvolvido por Jean", color = Muted, fontSize = 12.sp)
+            }
+        }
     }
 }
 
