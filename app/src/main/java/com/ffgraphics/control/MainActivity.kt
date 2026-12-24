@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var shizukuGranted by mutableStateOf(false)
     private var operationStatus by mutableStateOf("Nenhuma configuração foi aplicada.")
     private var isApplying by mutableStateOf(false)
+    private var activeResources by mutableStateOf<List<String>>(emptyList())
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -83,6 +84,9 @@ class MainActivity : ComponentActivity() {
                     onCompileProfile = { compileSpeedProfile() },
                     onApplyDns = { host -> applyPrivateDns(host) },
                     onRestoreDns = { restorePrivateDns() },
+                    activeResources = activeResources,
+                    onRefreshResources = { refreshActiveResources() },
+                    onResetAll = { resetAllSettings() },
                 )
             }
         }
@@ -91,6 +95,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshShizukuStatus()
+        refreshActiveResources()
     }
 
     override fun onDestroy() {
@@ -126,6 +131,113 @@ class MainActivity : ComponentActivity() {
             shizukuGranted = false
             shizukuStatus = "Não foi possível verificar o Shizuku: ${exception.message ?: "erro desconhecido"}"
         }
+    }
+
+    private fun refreshActiveResources() {
+        if (!shizukuGranted || !Shizuku.pingBinder()) {
+            activeResources = emptyList()
+            return
+        }
+        Thread {
+            try {
+                val (_, output) = runShell("""
+                    printf 'PKGS=%s\\n' "$(settings get global angle_gl_driver_selection_pkgs)"
+                    printf 'LOD=%s\\n' "$(getprop debug.angle.feature_overrides_enabled)"
+                    printf 'DNSMODE=%s\\n' "$(settings get global private_dns_mode)"
+                    printf 'DNSHOST=%s\\n' "$(settings get global private_dns_specifier)"
+                    printf 'WINDOW=%s\\n' "$(settings get global window_animation_scale)"
+                    printf 'TRANSITION=%s\\n' "$(settings get global transition_animation_scale)"
+                    printf 'ANIMATOR=%s\\n' "$(settings get global animator_duration_scale)"
+                """.trimIndent())
+                val values = output.lines().mapNotNull {
+                    val p = it.split("=", limit = 2)
+                    if (p.size == 2) p[0] to p[1] else null
+                }.toMap()
+                val active = mutableListOf<String>()
+                val packages = values["PKGS"].orEmpty().split(',')
+                val lod = values["LOD"].orEmpty()
+                if ("com.dts.freefireth" in packages) active += "ANGLE • Driver do Free Fire"
+                if (lod.startsWith("forceTextureLodOffset")) active += "Texture LOD • $lod"
+                if (values["DNSMODE"] == "hostname" && values["DNSHOST"].orEmpty().isNotBlank() && values["DNSHOST"] != "null") {
+                    active += "DNS privado • ${values["DNSHOST"]}"
+                }
+                val scales = listOf("WINDOW", "TRANSITION", "ANIMATOR").map { values[it] }
+                if (scales.any { it != null && it != "null" && it != "1" && it != "1.0" }) {
+                    active += "Animações do sistema • escalas personalizadas"
+                }
+                val gameMode = getSharedPreferences("optimization_backup", MODE_PRIVATE).getString("game_mode", "standard")
+                if (gameMode == "performance") active += "Game Mode • Performance"
+                runOnUiThread { activeResources = active }
+            } catch (_: Exception) {
+                runOnUiThread { activeResources = emptyList() }
+            }
+        }.apply { name = "Massinha-ActiveResources"; isDaemon = true; start() }
+    }
+
+    private fun resetAllSettings() {
+        if (!hasShizukuPermission()) return
+        if (isApplying) return
+        isApplying = true
+        operationStatus = "Restaurando os ajustes modificados pelo Massinha Trick…"
+        Thread {
+            try {
+                val graphics = getSharedPreferences("graphics_backup", MODE_PRIVATE)
+                val dns = getSharedPreferences("dns_backup", MODE_PRIVATE)
+                val optimization = getSharedPreferences("optimization_backup", MODE_PRIVATE)
+                val script = buildString {
+                    appendLine("set -e")
+                    if (graphics.getBoolean("exists", false)) {
+                        val pkgs = graphics.getString("pkgs", "null") ?: "null"
+                        val values = graphics.getString("values", "null") ?: "null"
+                        val lod = graphics.getString("lod", "null") ?: "null"
+                        if (pkgs == "null" || pkgs.isBlank()) appendLine("settings delete global angle_gl_driver_selection_pkgs")
+                        else appendLine("settings put global angle_gl_driver_selection_pkgs ${shellQuote(pkgs)}")
+                        if (values == "null" || values.isBlank()) appendLine("settings delete global angle_gl_driver_selection_values")
+                        else appendLine("settings put global angle_gl_driver_selection_values ${shellQuote(values)}")
+                        appendLine("setprop debug.angle.feature_overrides_enabled ${shellQuote(if (lod == "null") "" else lod)}")
+                    } else {
+                        appendLine("settings delete global angle_gl_driver_selection_pkgs")
+                        appendLine("settings delete global angle_gl_driver_selection_values")
+                        appendLine("setprop debug.angle.feature_overrides_enabled ''")
+                    }
+                    if (dns.getBoolean("saved", false)) {
+                        val mode = dns.getString("mode", "null") ?: "null"
+                        val host = dns.getString("specifier", "null") ?: "null"
+                        if (mode == "null" || mode.isBlank()) appendLine("settings delete global private_dns_mode")
+                        else appendLine("settings put global private_dns_mode ${shellQuote(mode)}")
+                        if (host == "null" || host.isBlank()) appendLine("settings delete global private_dns_specifier")
+                        else appendLine("settings put global private_dns_specifier ${shellQuote(host)}")
+                    }
+                    if (optimization.getBoolean("animations_saved", false)) {
+                        listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale").forEach { key ->
+                            val value = optimization.getString("animation_${key}", "1.0") ?: "1.0"
+                            if (value == "null" || value.isBlank()) appendLine("settings delete global ${key}")
+                            else appendLine("settings put global ${key} ${shellQuote(value)}")
+                        }
+                    }
+                    appendLine("cmd game mode standard com.dts.freefireth || true")
+                    appendLine("echo 'REDEFINICAO_CONCLUIDA'")
+                }
+                val (code, output) = runShell(script)
+                if (code != 0 || !output.contains("REDEFINICAO_CONCLUIDA")) {
+                    throw IllegalStateException(output.ifBlank { "O Android não confirmou a restauração." })
+                }
+                graphics.edit().clear().apply()
+                dns.edit().clear().apply()
+                optimization.edit().clear().apply()
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = "Ajustes restaurados. O Speed Profile é uma compilação pontual e não exige redefinição."
+                    refreshActiveResources()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isApplying = false
+                    operationStatus = "Falha ao redefinir: ${e.message ?: e.javaClass.simpleName}"
+                    refreshActiveResources()
+                }
+            }
+        }.apply { name = "Massinha-ResetAll"; isDaemon = true; start() }
     }
 
     private fun requestShizukuPermission() {
@@ -286,6 +398,8 @@ class MainActivity : ComponentActivity() {
             if (mode == "performance") "Game Mode Performance" else "Game Mode padrão",
             "cmd game mode $mode com.dts.freefireth"
         )
+        getSharedPreferences("optimization_backup", MODE_PRIVATE).edit()
+            .putString("game_mode", mode).apply()
     }
 
     private fun applyAnimations(enable: Boolean) {
@@ -497,12 +611,19 @@ private fun GraphicsControlScreen(
     onApplyLod: (Int) -> Unit, onRestoreOriginal: () -> Unit,
     onGameMode: (String) -> Unit, onAnimations: (Boolean) -> Unit,
     onCompileProfile: () -> Unit, onApplyDns: (String) -> Unit,
-    onRestoreDns: () -> Unit
+    onRestoreDns: () -> Unit,
+    activeResources: List<String>,
+    onRefreshResources: () -> Unit,
+    onResetAll: () -> Unit
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableStateOf("Início") }
     var selectedTool by remember { mutableStateOf<String?>(null) }
     var lastBackPressed by remember { mutableLongStateOf(0L) }
+    var showResetConfirmation by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedTab, selectedTool) {
+        if (selectedTab == "Início" && selectedTool == null) onRefreshResources()
+    }
 
     BackHandler {
         when {
@@ -540,7 +661,7 @@ private fun GraphicsControlScreen(
                     selectedTool == "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
                     selectedTool == "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
                     selectedTool == null -> when (selectedTab) {
-                        "Início" -> HomeDashboard(shizukuGranted, operationStatus, { selectedTab = "Recursos" }, { selectedTab = "Otimizar" })
+                        "Início" -> HomeDashboard(shizukuGranted, operationStatus, activeResources, { selectedTab = "Recursos" }, { selectedTab = "Otimizar" }, onRefreshResources, { showResetConfirmation = true }, isApplying)
                         "Recursos" -> FeatureMenu("RECURSOS", "Ajustes gráficos e de rede.", listOf(
                             "ANGLE / Texture LOD" to "Driver gráfico e perfis de textura",
                             "DNS" to "DNS privado e resolução de domínios"
@@ -573,12 +694,27 @@ private fun GraphicsControlScreen(
             }
         }
     }
+    if (showResetConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirmation = false },
+            title = { Text("Redefinir ajustes?") },
+            text = { Text("O app vai restaurar os valores salvos antes das alterações de ANGLE/LOD, DNS e animações, e voltar o Game Mode ao padrão. O Speed Profile é uma ação pontual e não pode ser desfeita por este botão.") },
+            confirmButton = { TextButton(onClick = { showResetConfirmation = false; onResetAll() }) { Text("REDEFINIR", color = Accent) } },
+            dismissButton = { TextButton(onClick = { showResetConfirmation = false }) { Text("CANCELAR") } }
+        )
+    }
 }
 
 @Composable
 private fun HomeDashboard(
-    shizukuGranted: Boolean, operationStatus: String,
-    onOpenResources: () -> Unit, onOpenOptimize: () -> Unit
+    shizukuGranted: Boolean,
+    operationStatus: String,
+    activeResources: List<String>,
+    onOpenResources: () -> Unit,
+    onOpenOptimize: () -> Unit,
+    onRefresh: () -> Unit,
+    onReset: () -> Unit,
+    busy: Boolean
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
@@ -602,19 +738,39 @@ private fun HomeDashboard(
             QuickTile("▧", "LOD", "Texturas", Modifier.weight(1f), onOpenResources)
             QuickTile("◎", "DNS", "Rede", Modifier.weight(1f), onOpenResources)
         }
-        Text("RECURSOS EM USO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("RECURSOS EM USO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRefresh, enabled = !busy) { Text("ATUALIZAR", color = Accent, fontSize = 10.sp) }
+        }
         Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(52.dp).background(Accent.copy(alpha = 0.13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                        Text("▣", color = Accent, fontSize = 26.sp)
-                    }
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("Game Mode / Shizuku", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(if (shizukuGranted) "Shizuku conectado e autorizado" else "Aguardando autorização", color = Muted, fontSize = 11.sp)
+            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (activeResources.isEmpty()) {
+                    Text(
+                        if (shizukuGranted) "Nenhum ajuste do Massinha Trick detectado como ativo." else "Conecte e autorize o Shizuku para consultar os ajustes ativos.",
+                        color = Muted, fontSize = 12.sp
+                    )
+                } else {
+                    activeResources.forEach { resource ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("●", color = Color(0xFF35C979), fontSize = 11.sp)
+                            Text(resource, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(start = 9.dp))
+                        }
                     }
                 }
-                Text(operationStatus, color = Muted, fontSize = 10.sp, maxLines = 2)
+                Divider(color = Color(0xFF3A3A3A))
+                Text(operationStatus, color = Muted, fontSize = 10.sp, maxLines = 3)
+                OutlinedButton(
+                    onClick = onReset,
+                    enabled = activeResources.isNotEmpty() && shizukuGranted && !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent)
+                ) { Text(if (busy) "AGUARDE…" else "REDEFINIR AJUSTES", fontWeight = FontWeight.Bold) }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("FERRAMENTAS DO SISTEMA", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("Gerencie os perfis e ajustes disponíveis no Android.", color = Color.White, fontSize = 13.sp)
                 Button(onClick = onOpenOptimize, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
                     Text("GERENCIAR FERRAMENTAS", color = Color.White, fontWeight = FontWeight.Bold)
                 }
