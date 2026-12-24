@@ -75,7 +75,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applyFullscreenMode()
 
         Shizuku.addRequestPermissionResultListener(permissionResultListener)
         Shizuku.addBinderReceivedListener(binderReceivedListener)
@@ -103,6 +102,8 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        // Apply immersive mode only after Compose has created the window decor view.
+        window.decorView.post { applyFullscreenMode() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
