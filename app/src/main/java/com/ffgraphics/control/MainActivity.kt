@@ -195,10 +195,6 @@ class MainActivity : ComponentActivity() {
                         if (values == "null" || values.isBlank()) appendLine("settings delete global angle_gl_driver_selection_values")
                         else appendLine("settings put global angle_gl_driver_selection_values ${shellQuote(values)}")
                         appendLine("setprop debug.angle.feature_overrides_enabled ${shellQuote(if (lod == "null") "" else lod)}")
-                    } else {
-                        appendLine("settings delete global angle_gl_driver_selection_pkgs")
-                        appendLine("settings delete global angle_gl_driver_selection_values")
-                        appendLine("setprop debug.angle.feature_overrides_enabled ''")
                     }
                     if (dns.getBoolean("saved", false)) {
                         val mode = dns.getString("mode", "null") ?: "null"
@@ -215,7 +211,9 @@ class MainActivity : ComponentActivity() {
                             else appendLine("settings put global ${key} ${shellQuote(value)}")
                         }
                     }
-                    appendLine("cmd game mode standard com.dts.freefireth || true")
+                    if (optimization.getString("game_mode", "standard") == "performance") {
+                        appendLine("cmd game mode standard com.dts.freefireth")
+                    }
                     appendLine("echo 'REDEFINICAO_CONCLUIDA'")
                 }
                 val (code, output) = runShell(script)
@@ -371,7 +369,7 @@ class MainActivity : ComponentActivity() {
         }.apply { name = "FFGraphics-Apply"; isDaemon = true; start() }
     }
 
-    private fun runOptimization(title: String, script: String) {
+    private fun runOptimization(title: String, script: String, onSuccess: (() -> Unit)? = null) {
         if (!hasShizukuPermission()) return
         isApplying = true
         operationStatus = "$title em execução…"
@@ -380,6 +378,7 @@ class MainActivity : ComponentActivity() {
                 val (code, output) = runShell(script)
                 runOnUiThread {
                     isApplying = false
+                    if (code == 0) onSuccess?.invoke()
                     operationStatus = if (code == 0) "$title concluído. ${output.ifBlank { "Comando finalizado sem saída adicional." }}"
                     else "$title falhou (código $code). ${output.ifBlank { "O Android não forneceu detalhes." }}"
                 }
@@ -396,10 +395,12 @@ class MainActivity : ComponentActivity() {
         if (mode !in listOf("performance", "standard")) return
         runOptimization(
             if (mode == "performance") "Game Mode Performance" else "Game Mode padrão",
-            "cmd game mode $mode com.dts.freefireth"
+            "cmd game mode $mode com.dts.freefireth",
+            onSuccess = {
+                getSharedPreferences("optimization_backup", MODE_PRIVATE).edit()
+                    .putString("game_mode", mode).apply()
+            }
         )
-        getSharedPreferences("optimization_backup", MODE_PRIVATE).edit()
-            .putString("game_mode", mode).apply()
     }
 
     private fun applyAnimations(enable: Boolean) {
