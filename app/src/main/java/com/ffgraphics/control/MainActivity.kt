@@ -1,9 +1,15 @@
 package com.ffgraphics.control
 
+import android.app.ActivityManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -49,20 +55,27 @@ class MainActivity : ComponentActivity() {
                 refreshShizukuStatus()
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
                     shizukuStatus = "Autorização concedida. Shizuku conectado."
+                    refreshActiveResources()
                 } else {
                     shizukuStatus = "Autorização negada. Você pode tentar novamente."
+                    activeResources = emptyList()
                 }
             }
         }
 
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshShizukuStatus() }
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        refreshShizukuStatus()
+        refreshActiveResources()
+    }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         shizukuGranted = false
         shizukuStatus = "Conexão Shizuku perdida. Verifique se o serviço está ativo."
+        activeResources = emptyList()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyFullscreenMode()
 
         Shizuku.addRequestPermissionResultListener(permissionResultListener)
         Shizuku.addBinderReceivedListener(binderReceivedListener)
@@ -89,6 +102,27 @@ class MainActivity : ComponentActivity() {
                     onResetAll = { resetAllSettings() },
                 )
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyFullscreenMode()
+    }
+
+    private fun applyFullscreenMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let { controller ->
+                controller.hide(WindowInsets.Type.statusBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         }
     }
 
@@ -140,33 +174,58 @@ class MainActivity : ComponentActivity() {
         }
         Thread {
             try {
-                val (_, output) = runShell("""
-                    printf 'PKGS=%s\\n' "$(settings get global angle_gl_driver_selection_pkgs)"
-                    printf 'LOD=%s\\n' "$(getprop debug.angle.feature_overrides_enabled)"
-                    printf 'DNSMODE=%s\\n' "$(settings get global private_dns_mode)"
-                    printf 'DNSHOST=%s\\n' "$(settings get global private_dns_specifier)"
-                    printf 'WINDOW=%s\\n' "$(settings get global window_animation_scale)"
-                    printf 'TRANSITION=%s\\n' "$(settings get global transition_animation_scale)"
-                    printf 'ANIMATOR=%s\\n' "$(settings get global animator_duration_scale)"
+                val (code, output) = runShell("""
+                    echo "PKGS=$(settings get global angle_gl_driver_selection_pkgs)"
+                    echo "DRIVERS=$(settings get global angle_gl_driver_selection_values)"
+                    echo "LOD=$(getprop debug.angle.feature_overrides_enabled)"
+                    echo "DNSMODE=$(settings get global private_dns_mode)"
+                    echo "DNSHOST=$(settings get global private_dns_specifier)"
+                    echo "WINDOW=$(settings get global window_animation_scale)"
+                    echo "TRANSITION=$(settings get global transition_animation_scale)"
+                    echo "ANIMATOR=$(settings get global animator_duration_scale)"
                 """.trimIndent())
-                val values = output.lines().mapNotNull {
-                    val p = it.split("=", limit = 2)
-                    if (p.size == 2) p[0] to p[1] else null
+                if (code != 0) throw IllegalStateException(output.ifBlank { "Não foi possível ler as configurações do Android." })
+                val values = output.lines().mapNotNull { line ->
+                    val parts = line.split("=", limit = 2)
+                    if (parts.size == 2) parts[0] to parts[1].trim() else null
                 }.toMap()
+
                 val active = mutableListOf<String>()
                 val packages = values["PKGS"].orEmpty().split(',')
+                val drivers = values["DRIVERS"].orEmpty().split(',')
+                val ffIndex = packages.indexOf("com.dts.freefireth")
+                if (ffIndex >= 0 && drivers.getOrNull(ffIndex) == "angle") {
+                    active += "ANGLE • Driver ANGLE selecionado para Free Fire"
+                }
+
                 val lod = values["LOD"].orEmpty()
-                if ("com.dts.freefireth" in packages) active += "ANGLE • Driver do Free Fire"
                 if (lod.startsWith("forceTextureLodOffset")) active += "Texture LOD • $lod"
-                if (values["DNSMODE"] == "hostname" && values["DNSHOST"].orEmpty().isNotBlank() && values["DNSHOST"] != "null") {
-                    active += "DNS privado • ${values["DNSHOST"]}"
+
+                val dnsMode = values["DNSMODE"].orEmpty()
+                val dnsHost = values["DNSHOST"].orEmpty()
+                if (dnsMode == "hostname" && dnsHost.isNotBlank() && dnsHost != "null") {
+                    active += "DNS privado • $dnsHost"
                 }
-                val scales = listOf("WINDOW", "TRANSITION", "ANIMATOR").map { values[it] }
-                if (scales.any { it != null && it != "null" && it != "1" && it != "1.0" }) {
-                    active += "Animações do sistema • escalas personalizadas"
+
+                val optimization = getSharedPreferences("optimization_backup", MODE_PRIVATE)
+                if (optimization.getString("game_mode", "standard") == "performance") {
+                    active += "Game Mode • Performance"
                 }
-                val gameMode = getSharedPreferences("optimization_backup", MODE_PRIVATE).getString("game_mode", "standard")
-                if (gameMode == "performance") active += "Game Mode • Performance"
+
+                if (optimization.getBoolean("animations_saved", false)) {
+                    val animationKeys = listOf(
+                        "window_animation_scale" to "WINDOW",
+                        "transition_animation_scale" to "TRANSITION",
+                        "animator_duration_scale" to "ANIMATOR"
+                    )
+                    val animationChanged = animationKeys.any { (key, outputKey) ->
+                        val original = optimization.getString("animation_$key", null)
+                        val current = values[outputKey]
+                        original != null && current != null && original != current
+                    }
+                    if (animationChanged) active += "Animações • escalas alteradas pelo app"
+                }
+
                 runOnUiThread { activeResources = active }
             } catch (_: Exception) {
                 runOnUiThread { activeResources = emptyList() }
@@ -241,7 +300,14 @@ class MainActivity : ComponentActivity() {
     private fun requestShizukuPermission() {
         try {
             if (!Shizuku.pingBinder()) {
-                refreshShizukuStatus()
+                val launchIntent = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launchIntent)
+                    shizukuStatus = "Abra o Shizuku e inicie o serviço. Depois volte ao Massinha Trick."
+                } else {
+                    shizukuStatus = "Aplicativo Shizuku não encontrado. Instale-o e inicie o serviço."
+                }
                 return
             }
 
@@ -252,6 +318,7 @@ class MainActivity : ComponentActivity() {
 
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 refreshShizukuStatus()
+                refreshActiveResources()
             } else {
                 Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST)
             }
@@ -381,6 +448,7 @@ class MainActivity : ComponentActivity() {
                     if (code == 0) onSuccess?.invoke()
                     operationStatus = if (code == 0) "$title concluído. ${output.ifBlank { "Comando finalizado sem saída adicional." }}"
                     else "$title falhou (código $code). ${output.ifBlank { "O Android não forneceu detalhes." }}"
+                    refreshActiveResources()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -622,8 +690,9 @@ private fun GraphicsControlScreen(
     var selectedTool by remember { mutableStateOf<String?>(null) }
     var lastBackPressed by remember { mutableLongStateOf(0L) }
     var showResetConfirmation by remember { mutableStateOf(false) }
-    LaunchedEffect(selectedTab, selectedTool) {
-        if (selectedTab == "Início" && selectedTool == null) onRefreshResources()
+
+    LaunchedEffect(selectedTab, selectedTool, shizukuGranted, operationStatus) {
+        if (selectedTab == "Início" && selectedTool == null && shizukuGranted) onRefreshResources()
     }
 
     BackHandler {
@@ -644,16 +713,18 @@ private fun GraphicsControlScreen(
 
     Surface(Modifier.fillMaxSize(), color = Background) {
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("MASSINHA", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
                     Text("TRICK", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Black, lineHeight = 18.sp)
                 }
-                Text(if (shizukuGranted) "● CONECTADO" else "● SHIZUKU", color = if (shizukuGranted) Color(0xFF35C979) else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (shizukuGranted) "● SHIZUKU ATIVO" else "● SHIZUKU OFF",
+                    color = if (shizukuGranted) Color(0xFF35C979) else Muted,
+                    fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
             }
+
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     selectedTool == "ANGLE / Texture LOD" -> AngleLodScreen(shizukuStatus, shizukuGranted, onRequestShizukuPermission, operationStatus, isApplying, onApplyLod, onRestoreOriginal)
@@ -662,24 +733,37 @@ private fun GraphicsControlScreen(
                     selectedTool == "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
                     selectedTool == "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
                     selectedTool == null -> when (selectedTab) {
-                        "Início" -> HomeDashboard(shizukuGranted, operationStatus, activeResources, { selectedTab = "Recursos" }, { selectedTab = "Otimizar" }, onRefreshResources, { showResetConfirmation = true }, isApplying)
-                        "Recursos" -> FeatureMenu("RECURSOS", "Ajustes gráficos e de rede.", listOf(
-                            "ANGLE / Texture LOD" to "Driver gráfico e perfis de textura",
-                            "DNS" to "DNS privado e resolução de domínios"
-                        )) { selectedTool = it }
-                        "Otimizar" -> FeatureMenu("OTIMIZAR", "Ferramentas de otimização do sistema.", listOf(
-                            "Game Mode" to "Perfil de desempenho do Android",
-                            "Speed Profile" to "Compilação baseada no uso",
-                            "Animações do sistema" to "Ajuste das animações da interface"
-                        )) { selectedTool = it }
+                        "Início" -> HomeDashboard(
+                            shizukuGranted, shizukuStatus, operationStatus, activeResources,
+                            onRequestShizukuPermission,
+                            { selectedTab = "Recursos" },
+                            { selectedTool = "Game Mode" },
+                            { selectedTool = "ANGLE / Texture LOD" },
+                            { selectedTool = "DNS" },
+                            onRefreshResources,
+                            { showResetConfirmation = true },
+                            isApplying
+                        )
+                        "Recursos" -> FeatureMenu(
+                            "RECURSOS",
+                            "Todas as ferramentas disponíveis no Massinha Trick.",
+                            listOf(
+                                "Game Mode" to "Ativar o perfil de desempenho do Android",
+                                "ANGLE / Texture LOD" to "Selecionar o driver gráfico e o nível de textura",
+                                "DNS" to "Configurar DNS privado e DNS personalizado",
+                                "Speed Profile" to "Solicitar compilação do Free Fire baseada no perfil de uso",
+                                "Animações do sistema" to "Aplicar 0,5x ou restaurar as escalas originais"
+                            )
+                        ) { selectedTool = it }
                         "Status" -> StatusDashboard(shizukuStatus, shizukuGranted, operationStatus, isApplying, onRequestShizukuPermission)
                         else -> ProfileDashboard()
                     }
                 }
             }
+
             NavigationBar(containerColor = Color(0xFF171313), contentColor = Color.White, tonalElevation = 0.dp) {
-                listOf("Início", "Recursos", "Otimizar", "Status", "Perfil").forEach { tab ->
-                    val glyph = when (tab) { "Início" -> "⌂"; "Recursos" -> "◈"; "Otimizar" -> "➤"; "Status" -> "▤"; else -> "●" }
+                listOf("Início", "Recursos", "Status", "Perfil").forEach { tab ->
+                    val glyph = when (tab) { "Início" -> "⌂"; "Recursos" -> "◈"; "Status" -> "▤"; else -> "●" }
                     NavigationBarItem(
                         selected = selectedTab == tab && selectedTool == null,
                         onClick = { selectedTab = tab; selectedTool = null },
@@ -695,11 +779,12 @@ private fun GraphicsControlScreen(
             }
         }
     }
+
     if (showResetConfirmation) {
         AlertDialog(
             onDismissRequest = { showResetConfirmation = false },
             title = { Text("Redefinir ajustes?") },
-            text = { Text("O app vai restaurar os valores salvos antes das alterações de ANGLE/LOD, DNS e animações, e voltar o Game Mode ao padrão. O Speed Profile é uma ação pontual e não pode ser desfeita por este botão.") },
+            text = { Text("O app vai restaurar os valores anteriores salvos para ANGLE/LOD, DNS e animações, e voltar o Game Mode ao padrão. O Speed Profile é uma ação pontual e não pode ser desfeita por este botão.") },
             confirmButton = { TextButton(onClick = { showResetConfirmation = false; onResetAll() }) { Text("REDEFINIR", color = Accent) } },
             dismissButton = { TextButton(onClick = { showResetConfirmation = false }) { Text("CANCELAR") } }
         )
@@ -709,18 +794,19 @@ private fun GraphicsControlScreen(
 @Composable
 private fun HomeDashboard(
     shizukuGranted: Boolean,
+    shizukuStatus: String,
     operationStatus: String,
     activeResources: List<String>,
+    onRequestShizukuPermission: () -> Unit,
     onOpenResources: () -> Unit,
-    onOpenOptimize: () -> Unit,
+    onOpenGameMode: () -> Unit,
+    onOpenLod: () -> Unit,
+    onOpenDns: () -> Unit,
     onRefresh: () -> Unit,
     onReset: () -> Unit,
     busy: Boolean
 ) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Card(
             Modifier.fillMaxWidth().border(1.dp, Accent.copy(alpha = 0.38f), RoundedCornerShape(20.dp)),
             colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)
@@ -728,28 +814,45 @@ private fun HomeDashboard(
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("CENTRAL DE CONTROLE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
                 Text("OTIMIZAÇÃO\nGRÁFICA", color = Color.White, fontSize = 25.sp, lineHeight = 28.sp, fontWeight = FontWeight.Black)
-                Text("Controle suas configurações e ferramentas de otimização.", color = Muted, fontSize = 13.sp)
+                Text("Controle suas configurações e ferramentas do Android em um só lugar.", color = Muted, fontSize = 13.sp)
                 Button(onClick = onOpenResources, colors = ButtonDefaults.buttonColors(containerColor = Accent), shape = RoundedCornerShape(11.dp)) {
-                    Text("⚙  ABRIR RECURSOS", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("⚙  VER TODOS OS RECURSOS", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
+
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuickTile("◉", "ANGLE", "Driver", Modifier.weight(1f), onOpenResources)
-            QuickTile("▧", "LOD", "Texturas", Modifier.weight(1f), onOpenResources)
-            QuickTile("◎", "DNS", "Rede", Modifier.weight(1f), onOpenResources)
+            QuickTile("◉", "GAME", "MODE", Modifier.weight(1f), onOpenGameMode)
+            QuickTile("▧", "LOD", "TEXTURE", Modifier.weight(1f), onOpenLod)
+            QuickTile("◎", "DNS", "REDE", Modifier.weight(1f), onOpenDns)
         }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("CONEXÃO SHIZUKU", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(shizukuStatus, color = if (shizukuGranted) Color(0xFF35C979) else Color.White, fontSize = 12.sp)
+                Text("Se o serviço estiver parado, o botão abre o Shizuku para você iniciá-lo. Depois volte e conceda a autorização.", color = Muted, fontSize = 11.sp)
+                Button(
+                    onClick = onRequestShizukuPermission,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    enabled = !busy
+                ) {
+                    Text(if (shizukuGranted) "SHIZUKU CONECTADO • VERIFICAR" else "ATIVAR / CONECTAR SHIZUKU", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("RECURSOS EM USO", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = onRefresh, enabled = !busy) { Text("ATUALIZAR", color = Accent, fontSize = 10.sp) }
+            TextButton(onClick = onRefresh, enabled = shizukuGranted && !busy) { Text("ATUALIZAR", color = Accent, fontSize = 10.sp) }
         }
         Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (activeResources.isEmpty()) {
-                    Text(
-                        if (shizukuGranted) "Nenhum ajuste do Massinha Trick detectado como ativo." else "Conecte e autorize o Shizuku para consultar os ajustes ativos.",
-                        color = Muted, fontSize = 12.sp
-                    )
+                if (!shizukuGranted) {
+                    Text("Conecte e autorize o Shizuku para consultar as configurações ativas do Android.", color = Muted, fontSize = 12.sp)
+                } else if (activeResources.isEmpty()) {
+                    Text("Nenhum dos ajustes monitorados está ativo neste momento.", color = Muted, fontSize = 12.sp)
                 } else {
                     activeResources.forEach { resource ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -762,22 +865,12 @@ private fun HomeDashboard(
                 Text(operationStatus, color = Muted, fontSize = 10.sp, maxLines = 3)
                 OutlinedButton(
                     onClick = onReset,
-                    enabled = activeResources.isNotEmpty() && shizukuGranted && !busy,
+                    enabled = shizukuGranted && !busy,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent)
                 ) { Text(if (busy) "AGUARDE…" else "REDEFINIR AJUSTES", fontWeight = FontWeight.Bold) }
             }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("FERRAMENTAS DO SISTEMA", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                Text("Gerencie os perfis e ajustes disponíveis no Android.", color = Color.White, fontSize = 13.sp)
-                Button(onClick = onOpenOptimize, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
-                    Text("GERENCIAR FERRAMENTAS", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        Text("MASSINHA TRICK • ANDROID", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
@@ -819,21 +912,91 @@ private fun StatusDashboard(
     shizukuStatus: String, shizukuGranted: Boolean, operationStatus: String,
     busy: Boolean, onRequestPermission: () -> Unit
 ) {
+    val context = LocalContext.current
+    val model = listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { "Dispositivo Android" }
+    val androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+    val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "Não identificada"
+    val ramGb = remember(context) {
+        runCatching {
+            val manager = context.getSystemService(ActivityManager::class.java)
+            val memory = ActivityManager.MemoryInfo()
+            manager.getMemoryInfo(memory)
+            "%.1f GB".format(memory.totalMem / 1024.0 / 1024.0 / 1024.0)
+        }.getOrDefault("Indisponível")
+    }
+    val freeFireInstalled = remember(context) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo("com.dts.freefireth", 0)
+            true
+        }.getOrDefault(false)
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("STATUS DO SISTEMA", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text("STATUS E COMPATIBILIDADE", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
+
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("SHIZUKU", color = Accent, fontWeight = FontWeight.Bold)
-                Text(shizukuStatus, color = Color.White, fontSize = 13.sp)
-                ActionButton(if (shizukuGranted) "ATUALIZAR STATUS" else "AUTORIZAR SHIZUKU", !busy, onRequestPermission)
+                Text("DISPOSITIVO RECONHECIDO", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(model, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(androidVersion, color = Muted, fontSize = 12.sp)
+                Text("Arquitetura: $abi", color = Muted, fontSize = 12.sp)
+                Text("Memória RAM: $ramGb", color = Muted, fontSize = 12.sp)
             }
         }
+
         Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("VERIFICAÇÃO DE COMPATIBILIDADE", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                CompatibilityRow(
+                    "Android / controles ANGLE",
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "Versão-base adequada; suporte efetivo depende do firmware e do driver gráfico." else "Android anterior ao 10; controles ANGLE podem não estar disponíveis.",
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                )
+                CompatibilityRow(
+                    "DNS privado",
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) "Android oferece suporte ao DNS privado." else "DNS privado não está disponível nesta versão do Android.",
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                )
+                CompatibilityRow(
+                    "Free Fire",
+                    if (freeFireInstalled) "Pacote com.dts.freefireth encontrado." else "Free Fire não foi encontrado neste dispositivo.",
+                    freeFireInstalled
+                )
+                CompatibilityRow(
+                    "Shizuku",
+                    if (shizukuGranted) "Serviço conectado e autorização concedida." else shizukuStatus,
+                    shizukuGranted
+                )
+                Text("A verificação identifica o aparelho e checa requisitos do sistema. Ela não garante o desempenho nem a compatibilidade de cada opção com o driver do fabricante.", color = Muted, fontSize = 10.sp)
+                Button(
+                    onClick = onRequestPermission,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                ) {
+                    Text(if (shizukuGranted) "VERIFICAR SHIZUKU" else "ATIVAR / AUTORIZAR SHIZUKU", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("ÚLTIMA OPERAÇÃO", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 Text(operationStatus, color = Color.White, fontSize = 12.sp)
             }
         }
+    }
+}
+
+@Composable
+private fun CompatibilityRow(title: String, detail: String, compatible: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("●", color = if (compatible) Color(0xFF35C979) else Color(0xFFFFC857), fontSize = 10.sp)
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
+        }
+        Text(detail, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 18.dp))
     }
 }
 
