@@ -55,6 +55,9 @@ class MainActivity : ComponentActivity() {
     private var displaySeconds by mutableIntStateOf(0)
     private var displayChangeStatus by mutableStateOf("Nenhuma alteração de tela pendente.")
     private var displayChangeBusy by mutableStateOf(false)
+    private var pendingDisplayKind: String? = null
+    private var pendingDisplayFirst: Int? = null
+    private var pendingDisplaySecond: Int? = null
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -365,6 +368,9 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     displayChangeBusy = false
                     pendingDisplayToken = token
+                    pendingDisplayKind = kind
+                    pendingDisplayFirst = first
+                    pendingDisplaySecond = second
                     displayConfirmationLabel = if (kind == "density") "Densidade: $first DPI" else "Resolução: ${first} × ${second}"
                     displayChangeStatus = "Configuração temporária aplicada. Confirme em até 10 segundos para mantê-la."
                     displaySeconds = 10
@@ -375,6 +381,9 @@ class MainActivity : ComponentActivity() {
                         }
                         override fun onFinish() {
                             pendingDisplayToken = null
+                            pendingDisplayKind = null
+                            pendingDisplayFirst = null
+                            pendingDisplaySecond = null
                             displaySeconds = 0
                             displayConfirmationLabel = ""
                             displayChangeStatus = "Tempo encerrado. A configuração anterior foi restaurada automaticamente."
@@ -400,9 +409,19 @@ class MainActivity : ComponentActivity() {
                     displayRollbackTimer?.cancel()
                     displayRollbackTimer = null
                     pendingDisplayToken = null
+                    val config = getSharedPreferences("free_fire_auto_profile", MODE_PRIVATE).edit()
+                    when (pendingDisplayKind) {
+                        "density" -> config.putInt("display_density", pendingDisplayFirst ?: 0)
+                        "size" -> config.putInt("display_width", pendingDisplayFirst ?: 0)
+                            .putInt("display_height", pendingDisplaySecond ?: 0)
+                    }
+                    config.apply()
+                    pendingDisplayKind = null
+                    pendingDisplayFirst = null
+                    pendingDisplaySecond = null
                     displaySeconds = 0
                     displayConfirmationLabel = ""
-                    displayChangeStatus = "Alteração confirmada. A nova configuração foi mantida."
+                    displayChangeStatus = "Alteração confirmada. Valor salvo para o perfil automático do Free Fire."
                 }
             } catch (e: Exception) {
                 runOnUiThread {
