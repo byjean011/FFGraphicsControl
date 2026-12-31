@@ -349,16 +349,12 @@ class MainActivity : ComponentActivity() {
 
                 val token = "/data/local/tmp/massinha_display_confirm_${SystemClock.elapsedRealtime()}"
                 val apply = if (kind == "density") "wm density $first" else "wm size ${first}x${second}"
+                val watchdog = "sleep 10; if [ ! -f $token ]; then $rollback; fi; rm -f $token"
                 val script = """
                     set -e
                     rm -f $token
                     $apply
-                    ( sleep 10
-                      if [ ! -f $token ]; then
-                        $rollback
-                      fi
-                      rm -f $token
-                    ) >/dev/null 2>&1 </dev/null &
+                    nohup sh -c ${shellQuote(watchdog)} >/dev/null 2>&1 </dev/null &
                     echo DISPLAY_OVERRIDE_APPLIED
                 """.trimIndent()
                 val (code, output) = runShell(script)
