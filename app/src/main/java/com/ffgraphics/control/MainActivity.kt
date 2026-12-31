@@ -883,7 +883,7 @@ private fun DisplayTuningScreen(
                 )
                 Button(
                     onClick = { density.toIntOrNull()?.let(onApplyDensity) },
-                    enabled = shizukuGranted && !busy && seconds == 0 && density.toIntOrNull() in 320..600,
+                    enabled = shizukuGranted && !busy && seconds == 0 && (density.toIntOrNull() ?: 0) in 320..600,
                     modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)
                 ) { Text("TESTAR DENSIDADE", color = Color.White, fontWeight = FontWeight.Bold) }
             }
@@ -912,7 +912,7 @@ private fun DisplayTuningScreen(
                         if (w != null && h != null) onApplyResolution(w, h)
                     },
                     enabled = shizukuGranted && !busy && seconds == 0 &&
-                        width.toIntOrNull() in 720..1440 && height.toIntOrNull() in 1280..3120,
+                        (width.toIntOrNull() ?: 0) in 720..1440 && (height.toIntOrNull() ?: 0) in 1280..3120,
                     modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)
                 ) { Text("TESTAR RESOLUÇÃO", color = Color.White, fontWeight = FontWeight.Bold) }
             }
