@@ -180,7 +180,7 @@ class FreeFireProfileService : Service() {
                 if (densityRollback != null) add("wm density $density")
                 if (sizeRollback != null) add("wm size ${width}x${height}")
             }
-            val script = commands.joinToString("\n") + "\necho DISPLAY_PROFILE_APPLIED"
+            val script = "set -e\n" + commands.joinToString("\n") + "\necho DISPLAY_PROFILE_APPLIED"
             val (applyCode, output) = runShizuku(script)
             if (applyCode != 0 || !output.contains("DISPLAY_PROFILE_APPLIED")) {
                 restoreDisplayOverrides()
