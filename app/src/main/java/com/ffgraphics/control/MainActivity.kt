@@ -678,20 +678,42 @@ class MainActivity : ComponentActivity() {
 private fun TouchBoostScreen() {
     val context = LocalContext.current
     OptimizationScaffold(
-        "Touch Boost",
-        "Atalho para as configurações de tela do Android. No Galaxy, verifique se a opção Sensibilidade ao toque está disponível. Ela é voltada principalmente ao uso com película; não altera a sensibilidade interna do Free Fire.",
-        "Nenhuma configuração foi alterada. O ajuste será feito manualmente nas configurações do sistema.",
+        "Free Fire Auto Profile",
+        "Monitora quando o Free Fire fica em primeiro plano. Com Shizuku autorizado, solicita o modo Performance e restaura o modo anterior conhecido ao sair do jogo. Não altera a sensibilidade física do toque nem a sensibilidade interna da mira.",
+        "O perfil automático precisa de Acesso ao uso dos aplicativos e Shizuku autorizado.",
         false
     ) {
-        ActionButton("ABRIR CONFIGURAÇÕES DE TELA", true, {
+        ActionButton("1 • CONCEDER ACESSO DE USO", true, {
             try {
-                context.startActivity(Intent("android.settings.DISPLAY_SETTINGS"))
+                context.startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
             } catch (_: Exception) {
-                Toast.makeText(context, "Não foi possível abrir as configurações de tela.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Não foi possível abrir o Acesso de uso.", Toast.LENGTH_SHORT).show()
             }
         })
-        Text("Caminho no Samsung: Configurações > Visor > Sensibilidade ao toque (se disponível).", color = Muted, fontSize = 11.sp)
-        Text("Esse ajuste não aumenta a velocidade do arrasto nem modifica a mira do Free Fire. Para isso, use os controles de sensibilidade dentro do próprio jogo.", color = Muted, fontSize = 11.sp)
+        ActionButton("2 • INICIAR PERFIL AUTOMÁTICO", true, {
+            try {
+                val intent = Intent(context, FreeFireProfileService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                else context.startService(intent)
+                Toast.makeText(context, "Monitoramento iniciado. Verifique a notificação.", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(context, "Não foi possível iniciar o perfil automático.", Toast.LENGTH_SHORT).show()
+            }
+        })
+        ActionButton("PARAR E RESTAURAR", true, {
+            try {
+                context.startService(Intent(context, FreeFireProfileService::class.java).setAction(FreeFireProfileService.ACTION_STOP))
+            } catch (_: Exception) {
+                Toast.makeText(context, "Não foi possível parar o perfil.", Toast.LENGTH_SHORT).show()
+            }
+        }, true)
+        ActionButton("ABRIR CONFIGURAÇÕES DE TELA", true, {
+            try { context.startActivity(Intent("android.settings.DISPLAY_SETTINGS")) }
+            catch (_: Exception) { Toast.makeText(context, "Não foi possível abrir as configurações de tela.", Toast.LENGTH_SHORT).show() }
+        }, true)
+        Text("Primeiro, ative o Acesso de uso para Massinha Trick. Depois volte aqui e inicie o perfil. O Shizuku também precisa estar ativo e autorizado.", color = Muted, fontSize = 11.sp)
+        Text("Por segurança, se o Android não informar claramente o modo original (ou se for um modo personalizado), o app não altera o Game Mode. A restauração automática depende de o serviço permanecer ativo; use PARAR E RESTAURAR antes de desativá-lo à força.", color = Muted, fontSize = 11.sp)
+        Text("O modo Performance pode não ser suportado pelo firmware. Isso não aumenta diretamente a sensibilidade de arrasto nem substitui os ajustes de mira do Free Fire.", color = Muted, fontSize = 11.sp)
     }
 }
 
