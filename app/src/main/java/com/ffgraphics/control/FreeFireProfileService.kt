@@ -43,6 +43,7 @@ class FreeFireProfileService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification("Aguardando o Free Fire…"))
         // Recover a previously saved mode if Android restarted the service after process death.
         if (getProfilePrefs().getBoolean("profile_applied", false)) restoreGameMode()
+        if (getProfilePrefs().getBoolean("display_active", false)) restoreDisplayOverrides()
         if (!hasUsageAccess()) {
             updateNotification("Acesso de uso necessário. Ative nas configurações.")
             stopForeground(STOP_FOREGROUND_DETACH)
@@ -82,10 +83,12 @@ class FreeFireProfileService : Service() {
                 }
                 cursor = now
                 val gameIsForeground = lastForegroundPackage == FREE_FIRE_PACKAGE
-                if (gameIsForeground && !profileApplied) {
-                    activateGameModeIfSafe()
-                } else if (!gameIsForeground && profileApplied) {
-                    restoreGameMode()
+                if (gameIsForeground) {
+                    if (!profileApplied) activateGameModeIfSafe()
+                    applyDisplayOverridesIfEnabled()
+                } else {
+                    if (profileApplied) restoreGameMode()
+                    restoreDisplayOverrides()
                 }
                 updateNotification(
                     if (profileApplied) "Free Fire ativo • perfil de desempenho ligado"
@@ -133,6 +136,85 @@ class FreeFireProfileService : Service() {
         profileApplied = false
         originalMode = null
         prefs.edit().remove("original_mode").putBoolean("profile_applied", false).apply()
+    }
+
+    /**
+     * Applies only display values explicitly tested and confirmed in the app UI.
+     * The exact pre-existing overrides are persisted before changing the display.
+     */
+    private fun applyDisplayOverridesIfEnabled() {
+        val prefs = getProfilePrefs()
+        if (!prefs.getBoolean("auto_display_enabled", false) || !hasShizukuAccess()) return
+        if (prefs.getBoolean("display_active", false)) return
+
+        val density = prefs.getInt("display_density", 0)
+        val width = prefs.getInt("display_width", 0)
+        val height = prefs.getInt("display_height", 0)
+        if (density !in 320..600 && !(width in 720..1440 && height in 1280..3120)) return
+
+        try {
+            var densityRollback: String? = null
+            var sizeRollback: String? = null
+
+            if (density in 320..600) {
+                val (code, output) = runShizuku("wm density")
+                if (code != 0) return
+                val previous = Regex("Override density:\\s*(\\d+)").find(output)?.groupValues?.getOrNull(1)
+                densityRollback = if (previous == null) "wm density reset" else "wm density $previous"
+            }
+            if (width in 720..1440 && height in 1280..3120) {
+                val (code, output) = runShizuku("wm size")
+                if (code != 0) return
+                val match = Regex("Override size:\\s*(\\d+)x(\\d+)").find(output)
+                sizeRollback = if (match == null) "wm size reset"
+                    else "wm size ${match.groupValues[1]}x${match.groupValues[2]}"
+            }
+
+            val editor = prefs.edit()
+                .putBoolean("display_active", true)
+                .putString("display_density_rollback", densityRollback)
+                .putString("display_size_rollback", sizeRollback)
+            if (!editor.commit()) return
+
+            val commands = buildList {
+                if (densityRollback != null) add("wm density $density")
+                if (sizeRollback != null) add("wm size ${width}x${height}")
+            }
+            val script = commands.joinToString("\n") + "\necho DISPLAY_PROFILE_APPLIED"
+            val (applyCode, output) = runShizuku(script)
+            if (applyCode != 0 || !output.contains("DISPLAY_PROFILE_APPLIED")) {
+                restoreDisplayOverrides()
+            }
+        } catch (_: Exception) {
+            // Keep the saved rollback state so the next monitor cycle can safely recover.
+        }
+    }
+
+    private fun restoreDisplayOverrides() {
+        val prefs = getProfilePrefs()
+        if (!prefs.getBoolean("display_active", false)) return
+        if (!hasShizukuAccess()) return
+
+        val densityRollback = prefs.getString("display_density_rollback", null)
+        val sizeRollback = prefs.getString("display_size_rollback", null)
+        val commands = buildList {
+            if (!densityRollback.isNullOrBlank()) add(densityRollback)
+            if (!sizeRollback.isNullOrBlank()) add(sizeRollback)
+        }
+        if (commands.isEmpty()) {
+            prefs.edit().putBoolean("display_active", false)
+                .remove("display_density_rollback").remove("display_size_rollback").apply()
+            return
+        }
+        try {
+            val (code, _) = runShizuku(commands.joinToString("\n") + "\necho DISPLAY_PROFILE_RESTORED")
+            if (code == 0) {
+                prefs.edit().putBoolean("display_active", false)
+                    .remove("display_density_rollback").remove("display_size_rollback").apply()
+            }
+        } catch (_: Exception) {
+            // Preserve rollback commands for a later retry.
+        }
     }
 
     private fun parseCurrentMode(output: String): String? {
@@ -202,6 +284,7 @@ class FreeFireProfileService : Service() {
         running = false
         monitorThread?.interrupt()
         if (profileApplied) restoreGameMode()
+        restoreDisplayOverrides()
     }
 
     override fun onDestroy() {
