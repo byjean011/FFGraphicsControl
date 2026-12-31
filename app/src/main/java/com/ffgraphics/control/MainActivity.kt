@@ -347,7 +347,7 @@ class MainActivity : ComponentActivity() {
                     else "wm size ${previousWidth}x${previousHeight}"
                 }
 
-                val token = "/data/local/tmp/massinha_display_confirm"
+                val token = "/data/local/tmp/massinha_display_confirm_${SystemClock.elapsedRealtime()}"
                 val apply = if (kind == "density") "wm density $first" else "wm size ${first}x${second}"
                 val script = """
                     set -e
