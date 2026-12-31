@@ -85,7 +85,11 @@ class FreeFireProfileService : Service() {
                 val gameIsForeground = lastForegroundPackage == FREE_FIRE_PACKAGE
                 if (gameIsForeground) {
                     if (!profileApplied) activateGameModeIfSafe()
-                    applyDisplayOverridesIfEnabled()
+                    if (getProfilePrefs().getBoolean("auto_display_enabled", false)) {
+                        applyDisplayOverridesIfEnabled()
+                    } else {
+                        restoreDisplayOverrides()
+                    }
                 } else {
                     if (profileApplied) restoreGameMode()
                     restoreDisplayOverrides()
