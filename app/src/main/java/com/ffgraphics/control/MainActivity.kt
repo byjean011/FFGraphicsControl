@@ -673,6 +673,28 @@ class MainActivity : ComponentActivity() {
 
 }
 
+
+@Composable
+private fun TouchBoostScreen() {
+    val context = LocalContext.current
+    OptimizationScaffold(
+        "Touch Boost",
+        "Atalho para as configurações de tela do Android. No Galaxy, verifique se a opção Sensibilidade ao toque está disponível. Ela é voltada principalmente ao uso com película; não altera a sensibilidade interna do Free Fire.",
+        "Nenhuma configuração foi alterada. O ajuste será feito manualmente nas configurações do sistema.",
+        false
+    ) {
+        ActionButton("ABRIR CONFIGURAÇÕES DE TELA", true, {
+            try {
+                context.startActivity(Intent("android.settings.DISPLAY_SETTINGS"))
+            } catch (_: Exception) {
+                Toast.makeText(context, "Não foi possível abrir as configurações de tela.", Toast.LENGTH_SHORT).show()
+            }
+        })
+        Text("Caminho no Samsung: Configurações > Visor > Sensibilidade ao toque (se disponível).", color = Muted, fontSize = 11.sp)
+        Text("Esse ajuste não aumenta a velocidade do arrasto nem modifica a mira do Free Fire. Para isso, use os controles de sensibilidade dentro do próprio jogo.", color = Muted, fontSize = 11.sp)
+    }
+}
+
 @Composable
 private fun GraphicsControlScreen(
     shizukuStatus: String, shizukuGranted: Boolean,
@@ -733,6 +755,7 @@ private fun GraphicsControlScreen(
                     selectedTool == "Game Mode" -> GameModeScreen(operationStatus, isApplying, onGameMode)
                     selectedTool == "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
                     selectedTool == "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
+                    selectedTool == "Touch Boost" -> TouchBoostScreen()
                     selectedTool == null -> when (selectedTab) {
                         "Início" -> HomeDashboard(
                             shizukuGranted, shizukuStatus, operationStatus, activeResources,
@@ -753,7 +776,8 @@ private fun GraphicsControlScreen(
                                 "ANGLE / Texture LOD" to "Selecionar o driver gráfico e o nível de textura",
                                 "DNS" to "Configurar DNS privado e DNS personalizado",
                                 "Speed Profile" to "Solicitar compilação do Free Fire baseada no perfil de uso",
-                                "Animações do sistema" to "Aplicar 0,5x ou restaurar as escalas originais"
+                                "Animações do sistema" to "Aplicar 0,5x ou restaurar as escalas originais",
+                                "Touch Boost" to "Abrir ajustes de resposta ao toque disponíveis no Android"
                             )
                         ) { selectedTool = it }
                         "Status" -> StatusDashboard(shizukuStatus, shizukuGranted, operationStatus, isApplying, onRequestShizukuPermission)
