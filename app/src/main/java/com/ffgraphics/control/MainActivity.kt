@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
 import android.os.SystemClock
+import android.os.CountDownTimer
 import android.widget.Toast
 import android.view.View
 import android.view.WindowInsets
@@ -48,6 +49,12 @@ class MainActivity : ComponentActivity() {
     private var operationStatus by mutableStateOf("Nenhuma configuração foi aplicada.")
     private var isApplying by mutableStateOf(false)
     private var activeResources by mutableStateOf<List<String>>(emptyList())
+    private var pendingDisplayToken: String? = null
+    private var displayRollbackTimer: CountDownTimer? = null
+    private var displayConfirmationLabel by mutableStateOf("")
+    private var displaySeconds by mutableIntStateOf(0)
+    private var displayChangeStatus by mutableStateOf("Nenhuma alteração de tela pendente.")
+    private var displayChangeBusy by mutableStateOf(false)
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -99,6 +106,13 @@ class MainActivity : ComponentActivity() {
                     activeResources = activeResources,
                     onRefreshResources = { refreshActiveResources() },
                     onResetAll = { resetAllSettings() },
+                    displayChangeStatus = displayChangeStatus,
+                    displayChangeBusy = displayChangeBusy,
+                    displayConfirmationLabel = displayConfirmationLabel,
+                    displaySeconds = displaySeconds,
+                    onApplyDensity = { value -> applyDisplayOverride("density", value, null) },
+                    onApplyResolution = { width, height -> applyDisplayOverride("size", width, height) },
+                    onConfirmDisplayChange = { confirmDisplayChange() },
                 )
             }
         }
@@ -296,6 +310,110 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }.apply { name = "Massinha-ResetAll"; isDaemon = true; start() }
+    }
+
+    private fun applyDisplayOverride(kind: String, first: Int, second: Int?) {
+        if (!hasShizukuPermission() || displayChangeBusy || pendingDisplayToken != null) return
+        if (kind == "density" && first !in 320..600) {
+            displayChangeStatus = "Densidade fora do intervalo seguro (320–600 DPI)."
+            return
+        }
+        if (kind == "size" && (first !in 720..1440 || second == null || second !in 1280..3120)) {
+            displayChangeStatus = "Resolução fora do intervalo permitido. Use largura de 720–1440 e altura de 1280–3120."
+            return
+        }
+
+        displayChangeBusy = true
+        displayChangeStatus = "Lendo a configuração atual e preparando a restauração automática…"
+        Thread {
+            try {
+                val readCommand = if (kind == "density") "wm density" else "wm size"
+                val (readCode, currentOutput) = runShell(readCommand)
+                if (readCode != 0) throw IllegalStateException(currentOutput.ifBlank { "Não foi possível ler a configuração atual." })
+
+                val overridePattern = if (kind == "density") {
+                    Regex("Override density:\\s*(\\d+)")
+                } else {
+                    Regex("Override size:\\s*(\\d+)x(\\d+)")
+                }
+                val match = overridePattern.find(currentOutput)
+                val rollback = if (kind == "density") {
+                    val previous = match?.groupValues?.getOrNull(1)
+                    if (previous == null) "wm density reset" else "wm density $previous"
+                } else {
+                    val previousWidth = match?.groupValues?.getOrNull(1)
+                    val previousHeight = match?.groupValues?.getOrNull(2)
+                    if (previousWidth == null || previousHeight == null) "wm size reset"
+                    else "wm size ${previousWidth}x${previousHeight}"
+                }
+
+                val token = "/data/local/tmp/massinha_display_confirm"
+                val apply = if (kind == "density") "wm density $first" else "wm size ${first}x${second}"
+                val script = """
+                    set -e
+                    rm -f $token
+                    $apply
+                    ( sleep 10
+                      if [ ! -f $token ]; then
+                        $rollback
+                      fi
+                      rm -f $token
+                    ) >/dev/null 2>&1 </dev/null &
+                    echo DISPLAY_OVERRIDE_APPLIED
+                """.trimIndent()
+                val (code, output) = runShell(script)
+                if (code != 0 || !output.contains("DISPLAY_OVERRIDE_APPLIED")) {
+                    throw IllegalStateException(output.ifBlank { "O Android não confirmou a alteração." })
+                }
+
+                runOnUiThread {
+                    displayChangeBusy = false
+                    pendingDisplayToken = token
+                    displayConfirmationLabel = if (kind == "density") "Densidade: $first DPI" else "Resolução: ${first} × ${second}"
+                    displayChangeStatus = "Configuração temporária aplicada. Confirme em até 10 segundos para mantê-la."
+                    displaySeconds = 10
+                    displayRollbackTimer?.cancel()
+                    displayRollbackTimer = object : CountDownTimer(10_000L, 250L) {
+                        override fun onTick(millisUntilFinished: Long) {
+                            displaySeconds = ((millisUntilFinished + 999L) / 1000L).toInt()
+                        }
+                        override fun onFinish() {
+                            pendingDisplayToken = null
+                            displaySeconds = 0
+                            displayConfirmationLabel = ""
+                            displayChangeStatus = "Tempo encerrado. A configuração anterior foi restaurada automaticamente."
+                        }
+                    }.start()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    displayChangeBusy = false
+                    displayChangeStatus = "Não foi possível alterar a tela: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+        }.apply { name = "Massinha-DisplayOverride"; isDaemon = true; start() }
+    }
+
+    private fun confirmDisplayChange() {
+        val token = pendingDisplayToken ?: return
+        Thread {
+            try {
+                val (code, output) = runShell("touch $token")
+                if (code != 0) throw IllegalStateException(output.ifBlank { "Não foi possível registrar a confirmação." })
+                runOnUiThread {
+                    displayRollbackTimer?.cancel()
+                    displayRollbackTimer = null
+                    pendingDisplayToken = null
+                    displaySeconds = 0
+                    displayConfirmationLabel = ""
+                    displayChangeStatus = "Alteração confirmada. A nova configuração foi mantida."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    displayChangeStatus = "Falha ao confirmar; a restauração automática continuará ativa. ${e.message ?: ""}"
+                }
+            }
+        }.apply { name = "Massinha-DisplayConfirm"; isDaemon = true; start() }
     }
 
     private fun requestShizukuPermission() {
@@ -725,6 +843,113 @@ private fun TouchBoostScreen() {
     }
 }
 
+
+@Composable
+private fun DisplayTuningScreen(
+    shizukuGranted: Boolean,
+    status: String,
+    busy: Boolean,
+    confirmationLabel: String,
+    seconds: Int,
+    onApplyDensity: (Int) -> Unit,
+    onApplyResolution: (Int, Int) -> Unit,
+    onConfirm: () -> Unit,
+    onConnectShizuku: () -> Unit
+) {
+    var density by remember { mutableStateOf("450") }
+    var width by remember { mutableStateOf("1080") }
+    var height by remember { mutableStateOf("2340") }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("DISPLAY CONTROL", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+        Text("Densidade e resolução", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black)
+        Text(
+            "Ajustes temporários do Android. Cada alteração inicia uma contagem de 10 segundos; sem confirmação, o valor anterior é recuperado.",
+            color = Muted, fontSize = 12.sp
+        )
+
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("DENSIDADE DE PIXELS • DPI", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Altera a escala da interface do sistema. Não aumenta a sensibilidade física do touchscreen.", color = Muted, fontSize = 11.sp)
+                OutlinedTextField(
+                    value = density, onValueChange = { density = it.filter(Char::isDigit).take(3) },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Densidade desejada (320–600)") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                )
+                Button(
+                    onClick = { density.toIntOrNull()?.let(onApplyDensity) },
+                    enabled = shizukuGranted && !busy && seconds == 0 && density.toIntOrNull() in 320..600,
+                    modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                ) { Text("TESTAR DENSIDADE", color = Color.White, fontWeight = FontWeight.Bold) }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("RESOLUÇÃO DA TELA • PX", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Altera a resolução lógica reportada pelo Android. Use proporções próximas à tela original.", color = Muted, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = width, onValueChange = { width = it.filter(Char::isDigit).take(4) },
+                        modifier = Modifier.weight(1f), label = { Text("Largura") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                    )
+                    OutlinedTextField(
+                        value = height, onValueChange = { height = it.filter(Char::isDigit).take(4) },
+                        modifier = Modifier.weight(1f), label = { Text("Altura") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                    )
+                }
+                Button(
+                    onClick = {
+                        val w = width.toIntOrNull()
+                        val h = height.toIntOrNull()
+                        if (w != null && h != null) onApplyResolution(w, h)
+                    },
+                    enabled = shizukuGranted && !busy && seconds == 0 &&
+                        width.toIntOrNull() in 720..1440 && height.toIntOrNull() in 1280..3120,
+                    modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                ) { Text("TESTAR RESOLUÇÃO", color = Color.White, fontWeight = FontWeight.Bold) }
+            }
+        }
+
+        if (seconds > 0) {
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, Accent, RoundedCornerShape(16.dp)),
+                colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("CONFIRMAÇÃO PENDENTE", color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    Text(confirmationLabel, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Confirme para manter. Se o tempo acabar, o sistema volta ao valor anterior.", color = Muted, fontSize = 11.sp)
+                    Text("$seconds s", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                    Button(onClick = onConfirm, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
+                        Text("CONFIRMAR E MANTER", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(14.dp)) {
+            Text(status, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(14.dp))
+        }
+        if (!shizukuGranted) {
+            OutlinedButton(onClick = onConnectShizuku, modifier = Modifier.fillMaxWidth()) {
+                Text("CONECTAR AO SHIZUKU")
+            }
+        }
+        Text(
+            "Limites: DPI 320–600; largura 720–1440 px; altura 1280–3120 px. Uma alteração por vez. A restauração automática é executada pelo shell do Android, mesmo se a tela do app for fechada.",
+            color = Muted, fontSize = 10.sp
+        )
+    }
+}
+
 @Composable
 private fun GraphicsControlScreen(
     shizukuStatus: String, shizukuGranted: Boolean,
@@ -736,7 +961,14 @@ private fun GraphicsControlScreen(
     onRestoreDns: () -> Unit,
     activeResources: List<String>,
     onRefreshResources: () -> Unit,
-    onResetAll: () -> Unit
+    onResetAll: () -> Unit,
+    displayChangeStatus: String,
+    displayChangeBusy: Boolean,
+    displayConfirmationLabel: String,
+    displaySeconds: Int,
+    onApplyDensity: (Int) -> Unit,
+    onApplyResolution: (Int, Int) -> Unit,
+    onConfirmDisplayChange: () -> Unit
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableStateOf("Início") }
@@ -786,6 +1018,12 @@ private fun GraphicsControlScreen(
                     selectedTool == "Speed Profile" -> SpeedProfileScreen(operationStatus, isApplying, onCompileProfile)
                     selectedTool == "Animações do sistema" -> AnimationsScreen(operationStatus, isApplying, onAnimations)
                     selectedTool == "Touch Boost" -> TouchBoostScreen()
+                    selectedTool == "Densidade e resolução" -> DisplayTuningScreen(
+                        shizukuGranted, displayChangeStatus, displayChangeBusy,
+                        displayConfirmationLabel, displaySeconds,
+                        onApplyDensity, onApplyResolution, onConfirmDisplayChange,
+                        onRequestShizukuPermission
+                    )
                     selectedTool == null -> when (selectedTab) {
                         "Início" -> HomeDashboard(
                             shizukuGranted, shizukuStatus, operationStatus, activeResources,
@@ -807,7 +1045,8 @@ private fun GraphicsControlScreen(
                                 "DNS" to "Configurar DNS privado e DNS personalizado",
                                 "Speed Profile" to "Solicitar compilação do Free Fire baseada no perfil de uso",
                                 "Animações do sistema" to "Aplicar 0,5x ou restaurar as escalas originais",
-                                "Touch Boost" to "Abrir ajustes de resposta ao toque disponíveis no Android"
+                                "Touch Boost" to "Abrir ajustes de resposta ao toque disponíveis no Android",
+                                "Densidade e resolução" to "Ajustar DPI e resolução com confirmação e restauração automática em 10 segundos"
                             )
                         ) { selectedTool = it }
                         "Status" -> StatusDashboard(shizukuStatus, shizukuGranted, operationStatus, isApplying, onRequestShizukuPermission)
