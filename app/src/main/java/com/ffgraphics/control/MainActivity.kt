@@ -692,10 +692,18 @@ private fun TouchBoostScreen() {
         })
         ActionButton("2 • INICIAR PERFIL AUTOMÁTICO", true, {
             try {
-                val intent = Intent(context, FreeFireProfileService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-                else context.startService(intent)
-                Toast.makeText(context, "Monitoramento iniciado. Verifique a notificação.", Toast.LENGTH_SHORT).show()
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    (context as? ComponentActivity)?.requestPermissions(
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7402
+                    )
+                    Toast.makeText(context, "Autorize as notificações e toque em iniciar novamente.", Toast.LENGTH_LONG).show()
+                } else {
+                    val intent = Intent(context, FreeFireProfileService::class.java)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                    else context.startService(intent)
+                    Toast.makeText(context, "Monitoramento iniciado. Verifique a notificação.", Toast.LENGTH_SHORT).show()
+                }
             } catch (_: Exception) {
                 Toast.makeText(context, "Não foi possível iniciar o perfil automático.", Toast.LENGTH_SHORT).show()
             }
