@@ -41,6 +41,8 @@ class FreeFireProfileService : Service() {
         }
 
         startForeground(NOTIFICATION_ID, buildNotification("Aguardando o Free Fire…"))
+        // Recover a previously saved mode if Android restarted the service after process death.
+        if (getProfilePrefs().getBoolean("profile_applied", false)) restoreGameMode()
         if (!hasUsageAccess()) {
             updateNotification("Acesso de uso necessário. Ative nas configurações.")
             stopForeground(STOP_FOREGROUND_DETACH)
@@ -108,22 +110,29 @@ class FreeFireProfileService : Service() {
             originalMode = current
             if (current == "performance") {
                 profileApplied = true
+                getProfilePrefs().edit().putString("original_mode", current).putBoolean("profile_applied", true).apply()
                 return
             }
             val (code, _) = runShizuku("cmd game mode performance $FREE_FIRE_PACKAGE")
-            if (code == 0) profileApplied = true else originalMode = null
+            if (code == 0) {
+                profileApplied = true
+                getProfilePrefs().edit().putString("original_mode", current).putBoolean("profile_applied", true).apply()
+            } else originalMode = null
         } catch (_: Exception) {
             originalMode = null
         }
     }
 
     private fun restoreGameMode() {
-        val mode = originalMode
-        if (profileApplied && mode != null && mode in listOf("standard", "performance", "battery") && hasShizukuAccess()) {
+        val prefs = getProfilePrefs()
+        val mode = originalMode ?: prefs.getString("original_mode", null)
+        val shouldRestore = profileApplied || prefs.getBoolean("profile_applied", false)
+        if (shouldRestore && mode != null && mode in listOf("standard", "performance", "battery") && hasShizukuAccess()) {
             try { runShizuku("cmd game mode $mode $FREE_FIRE_PACKAGE") } catch (_: Exception) { }
         }
         profileApplied = false
         originalMode = null
+        prefs.edit().remove("original_mode").putBoolean("profile_applied", false).apply()
     }
 
     private fun parseCurrentMode(output: String): String? {
@@ -150,6 +159,8 @@ class FreeFireProfileService : Service() {
         Shizuku.pingBinder() &&
             Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
     } catch (_: Exception) { false }
+
+    private fun getProfilePrefs() = getSharedPreferences("free_fire_auto_profile", Context.MODE_PRIVATE)
 
     private fun hasUsageAccess(): Boolean {
         val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
