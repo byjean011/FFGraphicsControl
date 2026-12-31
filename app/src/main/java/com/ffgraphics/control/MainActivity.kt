@@ -810,12 +810,46 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun TouchBoostScreen() {
     val context = LocalContext.current
+    var autoDisplayEnabled by remember {
+        mutableStateOf(context.getSharedPreferences("free_fire_auto_profile", Context.MODE_PRIVATE)
+            .getBoolean("auto_display_enabled", false))
+    }
+    val displayPrefs = context.getSharedPreferences("free_fire_auto_profile", Context.MODE_PRIVATE)
+    val savedDensity = displayPrefs.getInt("display_density", 0)
+    val savedWidth = displayPrefs.getInt("display_width", 0)
+    val savedHeight = displayPrefs.getInt("display_height", 0)
     OptimizationScaffold(
         "Free Fire Auto Profile",
         "Monitora quando o Free Fire fica em primeiro plano. Com Shizuku autorizado, solicita o modo Performance e restaura o modo anterior conhecido ao sair do jogo. Não altera a sensibilidade física do toque nem a sensibilidade interna da mira.",
         "O perfil automático precisa de Acesso ao uso dos aplicativos e Shizuku autorizado.",
         false
     ) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("AJUSTE AUTOMÁTICO DE TELA", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(
+                    "Aplica somente os valores de DPI e resolução que você testou e confirmou na tela Display Control. Ao sair do Free Fire, tenta restaurar exatamente os overrides anteriores.",
+                    color = Muted, fontSize = 11.sp
+                )
+                Text(
+                    "Salvo: " + (if (savedDensity > 0) "$savedDensity DPI" else "DPI não definido") +
+                        " • " + (if (savedWidth > 0 && savedHeight > 0) "${savedWidth}×${savedHeight}" else "resolução não definida"),
+                    color = Color.White, fontSize = 12.sp
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ativar ao entrar no Free Fire", color = Color.White, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Switch(checked = autoDisplayEnabled, onCheckedChange = {
+                        autoDisplayEnabled = it
+                        displayPrefs.edit().putBoolean("auto_display_enabled", it).apply()
+                    })
+                }
+                Text(
+                    if (autoDisplayEnabled) "Ativado • o serviço aplicará os valores salvos quando detectar o jogo."
+                    else "Desativado • a tela não será alterada automaticamente.",
+                    color = Muted, fontSize = 10.sp
+                )
+            }
+        }
         ActionButton("1 • CONCEDER ACESSO DE USO", true, {
             try {
                 context.startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
