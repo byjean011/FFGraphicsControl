@@ -915,20 +915,31 @@ private fun DisplayTuningScreen(
         }
 
         if (seconds > 0) {
-            Card(
-                modifier = Modifier.fillMaxWidth().border(1.dp, Accent, RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("CONFIRMAÇÃO PENDENTE", color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                    Text(confirmationLabel, color = Color.White, fontWeight = FontWeight.Bold)
-                    Text("Confirme para manter. Se o tempo acabar, o sistema volta ao valor anterior.", color = Muted, fontSize = 11.sp)
-                    Text("$seconds s", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
-                    Button(onClick = onConfirm, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
-                        Text("CONFIRMAR E MANTER", color = Color.White, fontWeight = FontWeight.Bold)
+            AlertDialog(
+                onDismissRequest = { /* A confirmação não pode ser dispensada acidentalmente. */ },
+                containerColor = PanelAlt,
+                title = {
+                    Text("MANTER ESTA CONFIGURAÇÃO?", color = Color.White, fontWeight = FontWeight.ExtraBold)
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(confirmationLabel, color = Accent, fontWeight = FontWeight.Bold)
+                        Text(
+                            "A tela foi alterada temporariamente. Confirme antes que o tempo termine; caso contrário, a configuração anterior será restaurada.",
+                            color = Muted
+                        )
+                        Text("$seconds segundos", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = onConfirm,
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                    ) {
+                        Text("MANTER", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
-            }
+            )
         }
 
         Card(colors = CardDefaults.cardColors(containerColor = PanelAlt), shape = RoundedCornerShape(14.dp)) {
